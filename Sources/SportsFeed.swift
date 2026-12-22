@@ -371,10 +371,10 @@ struct ESPNFeed: Sendable {
         return byID.values.sorted { ($0.startsAt, $0.id) < ($1.startsAt, $1.id) }
     }
 
-    func scoringPlay(for game: SportsGame, previous: SportsGame?) async throws -> ScoringPlay? {
+    func scoringDetails(for game: SportsGame, previous: SportsGame?) async throws -> ScoringDetails {
         let data = try await get("summary", in: game.league,
                                  query: [.init(name: "event", value: game.eventID)], timeout: 3)
-        return try ScoringPlay.matching(game, previous: previous, in: data)
+        return try ScoringDetails.decode(data, game: game, previous: previous)
     }
 
     static func decodeTeams(_ data: Data, league: League) throws -> [SportsTeam] {

@@ -212,6 +212,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.presentation.timerSetupOpen = open
                 self?.syncPanel()
             },
+            setCatchUpGame: { [weak self] id in
+                guard let self, self.presentation.layout.mode == .dashboard,
+                      self.presentation.catchUpGameID != id else { return }
+                self.presentation.catchUpGameID = id
+                self.syncPanel()
+            },
             togglePowerOptions: { [weak self] in
                 self?.presentation.powerOptionsOpen.toggle()
                 self?.syncPanel()
@@ -241,6 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func closeDashboardOptions() {
         presentation.powerOptionsOpen = false
         presentation.timerSetupOpen = false
+        presentation.catchUpGameID = nil
         previousDashboardFrame = nil
     }
 
@@ -420,8 +427,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func dashboardSize(available: CGFloat, hasMusic: Bool) -> (CGFloat, CGFloat) {
         let games = sports.expandedGames
         let spacing = IslandPresentation.sectionSpacing
-        let rows = games.reduce(CGFloat.zero) {
-            $0 + IslandPresentation.scoreHeight(hasPlay: sports.play(for: $1) != nil)
+        let rows = games.reduce(CGFloat.zero) { height, game in
+            let showCatchUp = presentation.catchUpGameID == game.id && game.isLive
+            return height + IslandPresentation.scoreHeight(
+                hasPlay: sports.play(for: game) != nil,
+                catchUpCount: showCatchUp ? sports.recentPlays(for: game).count : nil
+            )
         } + IslandPresentation.rowSpacing * CGFloat(max(0, games.count - 1))
         let timerHeight = presentation.timerSetupOpen ? IslandPresentation.timerSetupHeight
             : (timers.session == nil ? 0 : IslandPresentation.activityHeight)

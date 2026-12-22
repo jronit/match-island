@@ -3,31 +3,73 @@ import Foundation
 struct ScoringPlay: Equatable, Sendable {
     let player: String
     let description: String
+}
 
-    static func matching(_ game: SportsGame, previous: SportsGame?, in data: Data) throws -> ScoringPlay? {
+struct TimedScoringPlay: Equatable, Sendable {
+    let player: String
+    let action: String
+    let team: String
+    let time: String
+
+    var summary: ScoringPlay {
+        ScoringPlay(player: player, description: [action, team, time].filter { !$0.isEmpty }.joined(separator: " · "))
+    }
+}
+
+struct ScoringDetails: Sendable {
+    static let historyLimit = 3
+    let matching: ScoringPlay?
+    let recent: [TimedScoringPlay]
+
+    private struct Entry {
+        let play: TimedScoringPlay
+        let home: Int
+        let away: Int
+    }
+
+    static func decode(_ data: Data, game: SportsGame, previous: SportsGame?) throws -> ScoringDetails {
+        let entries: [Entry]
+        var touchdown: TimedScoringPlay?
         if game.league.sport == .basketball {
-            return try BasketballBasket.matching(game, in: data).flatMap { basket in
+            entries = try BasketballBasket.scoringPlays(in: data).compactMap { basket in
                 guard let team = game.team(withID: basket.teamID) else { return nil }
-                return ScoringPlay(player: basket.player, description: line(basket.shot, team.abbreviation, basket.time))
+                let play = TimedScoringPlay(player: basket.player, action: basket.shot,
+                                            team: team.abbreviation, time: basket.time)
+                return Entry(play: play, home: basket.homeScore, away: basket.awayScore)
+            }
+        } else {
+            let summary = try JSONDecoder().decode(ScoringSummary.self, from: data)
+            if game.league.sport == .soccer {
+                entries = soccerGoals(game, plays: summary.keyEvents ?? [])
+            } else {
+                let isFootball = game.league.sport == .football
+                let plays = isFootball ? summary.scoringPlays ?? [] : (summary.plays ?? []).filter { $0.scoringPlay == true }
+                entries = plays.compactMap { play in
+                    guard let home = play.homeScore, let away = play.awayScore,
+                          let detail = describe(play, for: game, summary: summary) else { return nil }
+                    return Entry(play: detail, home: home, away: away)
+                }
+                if isFootball, let play = plays.last(where: { $0.matchesTouchdown(game, previous: previous) }) {
+                    // The summary can include the conversion before it appears on the scoreboard.
+                    touchdown = describe(play, for: game, summary: summary)
+                }
             }
         }
 
-        let summary = try JSONDecoder().decode(ScoringSummary.self, from: data)
-        if game.league.sport == .soccer {
-            return soccerGoal(game, plays: summary.keyEvents ?? [])
+        // Do not show plays from beyond the visible score when the two feeds are out of sync.
+        let visible = entries.filter { $0.home <= (game.home.score ?? 0) && $0.away <= (game.away.score ?? 0) }
+        let exact = visible.last { $0.home == game.home.score && $0.away == game.away.score }?.play
+        var recent = Array(visible.suffix(historyLimit).reversed().map(\.play))
+        if exact == nil, let touchdown, !recent.contains(touchdown) {
+            recent.insert(touchdown, at: 0)
         }
+        return ScoringDetails(matching: (exact ?? touchdown)?.summary, recent: Array(recent.prefix(historyLimit)))
+    }
 
-        let plays = game.league.sport == .football ? summary.scoringPlays ?? [] : summary.plays ?? []
-        let matching = plays.last { play in
-            let isScoring = game.league.sport == .football || play.scoringPlay == true
-            return isScoring && play.homeScore == game.home.score && play.awayScore == game.away.score
-        }
-        // ESPN sometimes publishes a touchdown in the summary with the conversion already added.
-        let play = matching ?? (game.league.sport == .football
-            ? plays.last { $0.matchesTouchdown(game, previous: previous) } : nil)
-        guard let play, let team = game.team(withID: play.team?.id),
+    private static func describe(_ play: ScoringSummary.Play, for game: SportsGame,
+                                 summary: ScoringSummary) -> TimedScoringPlay? {
+        guard let team = game.team(withID: play.team?.id),
               let text = play.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-
         switch game.league.sport {
         case .football:
             let clean = text.components(separatedBy: " (").first ?? text
@@ -44,44 +86,41 @@ struct ScoringPlay: Equatable, Sendable {
                     action += " touchdown"
                 }
             }
-            return ScoringPlay(player: player, description: line(action, team.abbreviation, play.time))
+            return .init(player: player, action: action, team: team.abbreviation, time: play.time)
         case .hockey:
             let player = play.participants?.first { $0.type == "scorer" }?.athlete?.displayName ??
                 play.participants?.first?.athlete?.displayName
-            guard let player else { return .init(player: team.displayName, description: line(text, play.time)) }
+            guard let player else { return .init(player: team.displayName, action: text, team: team.abbreviation, time: play.time) }
             let shot = text.range(of: #"Goal\s*\(\d+\)\s*"#, options: .regularExpression)
                 .map { String(text[$0.upperBound...]).components(separatedBy: ",").first ?? "" }
             let action = shot.flatMap { $0.isEmpty ? nil : "\($0) goal" } ?? "Goal"
-            return .init(player: player, description: line(action, team.abbreviation, play.time))
+            return .init(player: player, action: action, team: team.abbreviation, time: play.time)
         case .baseball:
             let batter = play.participants?.first { $0.type == "batter" }?.athlete?.id
             let player = summary.boxscore?.name(for: batter)
-            return ScoringPlay(player: player ?? team.displayName, description: line(text, team.abbreviation, play.time))
+            return .init(player: player ?? team.displayName, action: text, team: team.abbreviation, time: play.time)
         case .basketball, .soccer:
             return nil
         }
     }
 
-    private static func soccerGoal(_ game: SportsGame, plays: [ScoringSummary.Play]) -> ScoringPlay? {
+    private static func soccerGoals(_ game: SportsGame, plays: [ScoringSummary.Play]) -> [Entry] {
         var homeGoals = 0
         var awayGoals = 0
-        for play in plays where play.scoringPlay == true && play.shootout != true {
-            guard let team = game.team(withID: play.team?.id) else { continue }
+        return plays.compactMap { play in
+            guard play.scoringPlay == true, play.shootout != true,
+                  let team = game.team(withID: play.team?.id) else { return nil }
             if team.id == game.home.team.id { homeGoals += 1 } else { awayGoals += 1 }
-            guard homeGoals == game.home.score, awayGoals == game.away.score,
-                  let player = play.participants?.first?.athlete?.displayName else { continue }
+            let player = play.participants?.first?.athlete?.displayName ?? team.displayName
             let action = play.text?.range(of: "(\(team.displayName)) ").flatMap { marker in
                 play.text.map { String($0[marker.upperBound...]).components(separatedBy: ".").first ?? "" }
             }
             let kind = play.type?.text?.replacingOccurrences(of: "Goal - ", with: "") ?? "Goal"
             let detail = action.flatMap { $0.isEmpty ? nil : $0.prefix(1).uppercased() + $0.dropFirst() } ?? kind
-            return .init(player: player, description: line(detail, team.abbreviation, play.clock?.displayValue))
+            let goal = TimedScoringPlay(player: player, action: detail, team: team.abbreviation,
+                                        time: play.clock?.displayValue ?? "")
+            return Entry(play: goal, home: homeGoals, away: awayGoals)
         }
-        return nil
-    }
-
-    private static func line(_ parts: String?...) -> String {
-        parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -112,7 +151,11 @@ private struct ScoringSummary: Decodable {
         struct Kind: Decodable { let text: String? }
         struct Team: Decodable { let id: String? }
         struct Clock: Decodable { let displayValue: String? }
-        struct Period: Decodable { let number: Int?; let displayValue: String? }
+        struct Period: Decodable {
+            let number: Int?
+            let displayValue: String?
+            let type: String?
+        }
         struct ScoringType: Decodable { let name: String? }
         struct Participant: Decodable {
             struct Athlete: Decodable { let id: String?; let displayName: String? }
@@ -133,7 +176,10 @@ private struct ScoringSummary: Decodable {
         let shootout: Bool?
 
         var time: String {
-            let periodText = period?.displayValue ?? period?.number.map { "Q\($0)" }
+            let inning = period?.type.flatMap { half in
+                period?.number.map { "\(half) \($0)" }
+            }
+            let periodText = inning ?? period?.displayValue ?? period?.number.map { "Q\($0)" }
             return [clock?.displayValue, periodText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         }
 

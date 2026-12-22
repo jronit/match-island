@@ -7,6 +7,7 @@ final class LiveSports: ObservableObject {
     @Published private(set) var upcomingIndividualGames: [SportsGame] = []
     @Published private(set) var moment: ScoreMoment?
     @Published private(set) var latestPlays: [SportsGame.ID: ScoringPlay] = [:]
+    @Published private(set) var scoringHistory: [SportsGame.ID: [TimedScoringPlay]] = [:]
     @Published private(set) var isRefreshing = false
     @Published private(set) var unavailableLeagues: Set<String> = []
 
@@ -52,6 +53,7 @@ final class LiveSports: ObservableObject {
     private var celebration: Task<Void, Never>?
     private var playRequests: [SportsGame.ID: Task<Void, Never>] = [:]
     private var requestedScores: [SportsGame.ID: String] = [:]
+    private var nextPlayRetry: [SportsGame.ID: Date] = [:]
     private var replay: Task<Void, Never>?
     @Published private(set) var replayGame: SportsGame?
 
@@ -80,6 +82,15 @@ final class LiveSports: ObservableObject {
             return ScoringPlay(player: moment.title, description: moment.detail)
         }
         return latestPlays[game.id]
+    }
+
+    func recentPlays(for game: SportsGame) -> [TimedScoringPlay] {
+        if let history = scoringHistory[game.id] { return history }
+        return Array(game.scoringPlays.reversed().compactMap { play -> TimedScoringPlay? in
+            guard let team = game.team(withID: play.teamID) else { return nil }
+            return TimedScoringPlay(player: play.player ?? team.displayName, action: play.kind ?? "Goal",
+                                    team: team.abbreviation, time: play.clock ?? "")
+        }.prefix(ScoringDetails.historyLimit))
     }
 
     func toggle(_ sport: Sport) {
@@ -273,7 +284,7 @@ final class LiveSports: ObservableObject {
                 if let change {
                     latestPlays[game.id] = ScoringPlay(player: change.title, description: change.detail)
                 }
-                if change != nil || (game.isLive && requestedScores[game.id] == nil) {
+                if game.isLive || old?.isLive == true {
                     requestPlay(for: game, previous: old)
                 }
             }
@@ -308,7 +319,9 @@ final class LiveSports: ObservableObject {
         for id in expired {
             playRequests.removeValue(forKey: id)?.cancel()
             requestedScores.removeValue(forKey: id)
+            nextPlayRetry.removeValue(forKey: id)
             latestPlays.removeValue(forKey: id)
+            scoringHistory.removeValue(forKey: id)
         }
     }
 
@@ -334,26 +347,41 @@ final class LiveSports: ObservableObject {
 
     private func requestPlay(for game: SportsGame, previous: SportsGame?) {
         let id = game.id
-        guard (game.home.score ?? 0) + (game.away.score ?? 0) > 0,
-              requestedScores[id] != game.score else { return }
+        guard (game.home.score ?? 0) + (game.away.score ?? 0) > 0 else {
+            if requestedScores.removeValue(forKey: id) != nil {
+                playRequests.removeValue(forKey: id)?.cancel()
+                nextPlayRetry.removeValue(forKey: id)
+                latestPlays.removeValue(forKey: id)
+                scoringHistory.removeValue(forKey: id)
+            }
+            return
+        }
+        guard requestedScores[id] != game.score || (nextPlayRetry[id].map { $0 <= Date() } == true) else { return }
         playRequests[id]?.cancel()
+        nextPlayRetry.removeValue(forKey: id)
         requestedScores[id] = game.score
         let feed = self.feed
         playRequests[id] = Task { [weak self] in
             for retry in 0..<3 {
                 if retry > 0 { try? await Task.sleep(for: .seconds(retry)) }
                 guard !Task.isCancelled else { return }
-                if let play = try? await feed.scoringPlay(for: game, previous: previous),
-                   !Task.isCancelled, let self, self.requestedScores[id] == game.score {
-                    self.latestPlays[id] = play
-                    if self.moment?.game.id == id && self.moment?.game.score == game.score {
-                        self.moment = ScoreMoment(game: game, play: play)
-                    }
-                    self.playRequests.removeValue(forKey: id)
-                    return
+                let details = try? await feed.scoringDetails(for: game, previous: previous)
+                guard !Task.isCancelled, let self, self.requestedScores[id] == game.score else { return }
+                if let details, !details.recent.isEmpty, self.scoringHistory[id] != details.recent {
+                    self.scoringHistory[id] = details.recent
                 }
+                guard let play = details?.matching else { continue }
+                self.latestPlays[id] = play
+                if self.moment?.game.id == id && self.moment?.game.score == game.score {
+                    self.moment = ScoreMoment(game: game, play: play)
+                }
+                self.playRequests.removeValue(forKey: id)
+                return
             }
-            if !Task.isCancelled { self?.playRequests.removeValue(forKey: id) }
+            if !Task.isCancelled {
+                self?.nextPlayRetry[id] = Date().addingTimeInterval(45)
+                self?.playRequests.removeValue(forKey: id)
+            }
         }
     }
 
@@ -373,7 +401,8 @@ final class LiveSports: ObservableObject {
                                     logo: URL(string: "https://a.espncdn.com/i/teamlogos/soccer/500/363.png")),
                         score: 1),
             scoringPlays: [
-                .init(teamID: "359", player: nil, clock: "35′", seconds: 2_100)
+                .init(teamID: "359", player: "Leandro Trossard", clock: "35′", seconds: 2_100, kind: "Close-range finish"),
+                .init(teamID: "363", player: "Cole Palmer", clock: "61′", seconds: 3_660, kind: "Penalty")
             ] + (scored ? [.init(teamID: "359", player: "Bukayo Saka", clock: "78′", seconds: 4_680,
                                  kind: "Left-footed shot")] : [])
         )

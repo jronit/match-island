@@ -45,6 +45,7 @@ final class IslandPresentation: ObservableObject {
     @Published var powerOptionsOpen = false
     @Published var timerSetupOpen = false
     @Published var settingsSection: IslandSettings.Section = .general
+    @Published var catchUpGameID: SportsGame.ID?
     @Published var layout: Layout
     @Published var canvasFrame: CGRect
     private(set) var animation: Animation?
@@ -70,7 +71,14 @@ final class IslandPresentation: ObservableObject {
     static let activityHeight: CGFloat = 49
     static let timerSetupHeight: CGFloat = 78
 
-    static func scoreHeight(hasPlay: Bool) -> CGFloat { hasPlay ? 100 : 60 }
+    static let catchUpPlayHeight: CGFloat = 40
+
+    static func scoreHeight(hasPlay: Bool, catchUpCount: Int?) -> CGFloat {
+        if let catchUpCount {
+            return 77 + catchUpPlayHeight * CGFloat(max(1, catchUpCount))
+        }
+        return hasPlay ? 100 : 60
+    }
 }
 
 struct IslandView: View {
@@ -83,6 +91,7 @@ struct IslandView: View {
     let openSports: () -> Void
     let setDashboardExpanded: (Bool) -> Void
     let setTimerSetup: (Bool) -> Void
+    let setCatchUpGame: (SportsGame.ID?) -> Void
     let togglePowerOptions: () -> Void
     let hideIsland: () -> Void
     let quit: () -> Void
@@ -298,7 +307,8 @@ struct IslandView: View {
     private func gameRow(_ game: SportsGame) -> some View {
         let play = sports.play(for: game)
         let isReplay = sports.replayGame?.id == game.id
-        return VStack(alignment: .leading, spacing: 6) {
+        let recent = presentation.catchUpGameID == game.id && game.isLive ? sports.recentPlays(for: game) : nil
+        let card = VStack(alignment: .leading, spacing: 6) {
             Rectangle().fill(IslandStyle.rule).frame(height: 1)
                 .opacity(sports.expandedGames.first?.id == game.id ? 0 : 1)
             HStack(spacing: 8) {
@@ -318,7 +328,9 @@ struct IslandView: View {
                     .help("Stop following this game")
                 }
             }
-            if let play {
+            if let recent {
+                catchUp(recent, for: game)
+            } else if let play {
                 HStack(alignment: .top, spacing: 9) {
                     Circle()
                         .fill(IslandStyle.signal)
@@ -339,7 +351,70 @@ struct IslandView: View {
         }
         .padding(.horizontal, 1)
         .padding(.bottom, 7)
-        .frame(height: IslandPresentation.scoreHeight(hasPlay: play != nil), alignment: .top)
+        .frame(height: IslandPresentation.scoreHeight(hasPlay: play != nil, catchUpCount: recent?.count), alignment: .top)
+        .contentShape(Rectangle())
+
+        return Group {
+            if game.isLive {
+                card
+                    .onHover { hovering in
+                        if hovering {
+                            setCatchUpGame(game.id)
+                        } else if presentation.catchUpGameID == game.id {
+                            setCatchUpGame(nil)
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(game.matchup)
+                    .accessibilityAction(named: Text(recent == nil ? "Show recent scoring plays" : "Hide recent scoring plays")) {
+                        setCatchUpGame(recent == nil ? game.id : nil)
+                    }
+            } else {
+                card
+            }
+        }
+    }
+
+    private func catchUp(_ plays: [TimedScoringPlay], for game: SportsGame) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Recent scoring plays")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(IslandStyle.muted)
+                .frame(height: 21)
+                .accessibilityAddTraits(.isHeader)
+
+            if plays.isEmpty {
+                let hasScore = (game.home.score ?? 0) + (game.away.score ?? 0) > 0
+                Text(hasScore ? "Play details aren’t available yet." : "No scoring plays yet.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(IslandStyle.muted)
+                    .frame(height: IslandPresentation.catchUpPlayHeight, alignment: .topLeading)
+            }
+            ForEach(plays.indices, id: \.self) { index in
+                let play = plays[index]
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(play.player)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(play.time)
+                            .font(IslandStyle.measure)
+                            .foregroundStyle(IslandStyle.signal)
+                    }
+                    Text("\(play.team) · \(play.action)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(IslandStyle.muted)
+                        .lineLimit(2)
+                }
+                .padding(.top, 3)
+                .frame(height: IslandPresentation.catchUpPlayHeight, alignment: .topLeading)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
     }
 
     private func scoreAlert(_ game: SportsGame) -> some View {
