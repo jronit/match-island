@@ -30,7 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var subscriptions: Set<AnyCancellable> = []
     private var pointerTimer: Timer?
     private var pointerChangedAt: TimeInterval = 0
-    private var lastPointerInside = false
+    private var pointerWantsDashboard = false
+    private var dashboardOpen = false
     private var resizeTask: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -78,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
-        placePanel(for: presentation.mode)
+        syncPanel(animate: false)
     }
 
     private func createMenu() {
@@ -189,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openSettings: { [weak self] in self?.showSettings() },
             togglePowerOptions: { [weak self] in
                 self?.presentation.powerOptionsOpen.toggle()
-                self?.updateExpansion()
+                self?.syncPanel()
             },
             hideIsland: { [weak self] in self?.setVisibility(false) },
             quit: { NSApp.terminate(nil) }
@@ -197,10 +198,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         host.sizingOptions = []
         panel.contentView = host
         self.panel = panel
-        placePanel(for: .compact)
 
         // Reading the pointer location works across apps without an event tap or Input Monitoring.
-        let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.03, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.updatePointer() }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -209,141 +209,164 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updatePointer() {
         guard let panel, panel.isVisible else { return }
+        let layout = presentation.layout
+        let pointer = NSEvent.mouseLocation
+        let dashboard = layout.mode == .dashboard
+        let triggerArea = layout.mode == .compact ? layout.frame : layout.barFrame
+        let overMusic = !dashboard && spotify.track != nil &&
+            layout.musicControlsFrame.insetBy(dx: -5, dy: 0).contains(pointer)
+
+        // Use the visible layout, not the temporary window bounds used during animation.
+        // Give the open island a little slack so incidental edge crossings don't close it.
+        let wantsDashboard = dashboard
+            ? layout.frame.insetBy(dx: -5, dy: -5).contains(pointer)
+            : triggerArea.contains(pointer) && !overMusic
         let now = ProcessInfo.processInfo.systemUptime
-        let frame = panel.frame
-        // An incoming alert can appear under the pointer. Only the compact bar opens the dashboard.
-        let grip: CGFloat = presentation.mode == .compact && spotify.track == nil && sports.displayedGame == nil ? 5 : 0
-        let triggerHeight = presentation.barHeight + grip
-        let hoverArea = presentation.mode == .dashboard
-            ? frame
-            : NSRect(x: frame.minX, y: frame.maxY - triggerHeight, width: frame.width, height: triggerHeight)
-        let inside = hoverArea.contains(NSEvent.mouseLocation)
-        if lastPointerInside != inside {
-            lastPointerInside = inside
+        if pointerWantsDashboard != wantsDashboard || NSEvent.pressedMouseButtons != 0 {
+            pointerWantsDashboard = wantsDashboard
             pointerChangedAt = now
         }
-        guard presentation.pointerInside != inside, now - pointerChangedAt >= 0.16 else { return }
-        presentation.pointerInside = inside
-        if !inside { presentation.powerOptionsOpen = false }
-        sports.isInteracting = inside
-        updateExpansion()
+
+        sports.isInteracting = dashboard || overMusic
+        let dwell = wantsDashboard ? 0.15 : 0.23
+        guard wantsDashboard != dashboardOpen, now - pointerChangedAt >= dwell else { return }
+        dashboardOpen = wantsDashboard
+        if !wantsDashboard { presentation.powerOptionsOpen = false }
+        syncPanel()
     }
 
-    private func syncPanel() {
+    private func syncPanel(animate: Bool = true) {
         guard let panel else { return }
         guard presentation.isVisible else {
             panel.orderOut(nil)
             resizeTask?.cancel()
             resizeTask = nil
-            presentation.pointerInside = false
-            presentation.mode = .compact
+            dashboardOpen = false
             presentation.powerOptionsOpen = false
             sports.isInteracting = false
-            lastPointerInside = false
+            pointerWantsDashboard = false
             return
         }
-        let previousMode = presentation.mode
-        updateExpansion()
-        if previousMode == presentation.mode && resizeTask == nil {
-            placePanel(for: presentation.mode)
-        }
-        if !panel.isVisible { panel.orderFrontRegardless() }
-    }
-
-    private func updateExpansion() {
         let mode: IslandPresentation.Mode
-        if presentation.pointerInside || presentation.powerOptionsOpen {
+        if dashboardOpen || presentation.powerOptionsOpen {
             mode = .dashboard
         } else if sports.moment != nil {
             mode = .alert
         } else {
             mode = .compact
         }
-        guard mode != presentation.mode else { return }
-        resizeTask?.cancel()
-        resizeTask = nil
-        if mode != .compact { placePanel(for: mode) }
-        presentation.mode = mode
 
-        if mode == .compact {
-            resizeTask = Task {
-                try? await Task.sleep(for: .milliseconds(190))
-                if !Task.isCancelled {
-                    placePanel(for: .compact)
-                    resizeTask = nil
+        guard let layout = panelLayout(for: mode) else { return }
+        let visible = panel.isVisible
+        if layout != presentation.layout || !visible {
+            let animated = animate && visible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if mode != presentation.layout.mode {
+                pointerChangedAt = ProcessInfo.processInfo.systemUptime
+            }
+            resizeTask?.cancel()
+            resizeTask = nil
+            // Leave space to draw both endpoints. SwiftUI animates the camera-aligned
+            // shape and its contents together within this window, without clipping.
+            let canvas = animated ? panel.frame.union(layout.frame) : layout.frame
+            setCanvas(canvas, on: panel)
+            presentation.updateLayout(layout, animated: animated)
+            if canvas != layout.frame {
+                resizeTask = Task { [weak self, weak panel] in
+                    try? await Task.sleep(for: .seconds(IslandPresentation.transitionDuration + 0.05))
+                    guard !Task.isCancelled, let self, let panel else { return }
+                    self.setCanvas(layout.frame, on: panel)
+                    self.resizeTask = nil
                 }
             }
         }
+        if !visible { panel.orderFrontRegardless() }
     }
 
-    private func placePanel(for mode: IslandPresentation.Mode) {
-        guard let panel,
-              let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main
-        else { return }
+    private func setCanvas(_ frame: CGRect, on panel: IslandPanel) {
+        presentation.canvasFrame = frame
+        if panel.frame != frame { panel.setFrame(frame, display: false) }
+    }
+
+    private func panelLayout(for mode: IslandPresentation.Mode) -> IslandPresentation.Layout? {
+        guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main
+        else { return nil }
 
         let top = screen.frame.maxY
-        var center = screen.frame.midX
+        let center: CGFloat
+        let cameraWidth: CGFloat
+        let barHeight: CGFloat
         if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
            right.minX > left.maxX {
-            presentation.cameraWidth = right.minX - left.maxX + 4
+            cameraWidth = right.minX - left.maxX + 4
             center = (right.minX + left.maxX) / 2
-            presentation.barHeight = max(25, screen.safeAreaInsets.top)
+            barHeight = max(25, screen.safeAreaInsets.top)
         } else {
-            presentation.cameraWidth = 28
-            presentation.barHeight = 30
+            cameraWidth = 28
+            center = screen.frame.midX
+            barHeight = 30
         }
+
         let hasMusic = spotify.track != nil
         let hasGame = sports.displayedGame != nil
-        let idle = !hasMusic && !hasGame
+        let leadingWing: CGFloat
+        let trailingWing: CGFloat
         if mode == .compact {
-            presentation.leadingWing = hasMusic ? 108 : 12
-            presentation.trailingWing = hasGame ? 124 : 12
+            leadingWing = hasMusic ? IslandPresentation.musicWingWidth : 12
+            trailingWing = hasGame ? 124 : 12
         } else {
             let panelWidth: CGFloat = mode == .dashboard ? 454 : 407
-            let wing = max(124, (panelWidth - presentation.cameraWidth) / 2)
-            presentation.leadingWing = wing
-            presentation.trailingWing = wing
+            let wing = max(124, (panelWidth - cameraWidth) / 2)
+            leadingWing = wing
+            trailingWing = wing
         }
-        presentation.width = presentation.cameraWidth + presentation.leadingWing + presentation.trailingWing
-        let x = center - presentation.cameraWidth / 2 - presentation.leadingWing
-        presentation.scoreEdgeInset = 14
+
+        let width = cameraWidth + leadingWing + trailingWing
+        let x = center - cameraWidth / 2 - leadingWing
+        var scoreEdgeInset: CGFloat = 14
         if let button = statusItem?.button, let statusWindow = button.window, statusWindow.isVisible {
             let statusBounds = statusWindow.convertToScreen(button.convert(button.bounds, to: nil))
-            if statusBounds.maxY >= top - presentation.barHeight,
-               statusBounds.minX >= center + presentation.cameraWidth / 2 {
-                let clearance = x + presentation.width - statusBounds.minX + 6
-                presentation.scoreEdgeInset = min(max(14, clearance), max(14, presentation.trailingWing - 89))
+            if statusBounds.maxY >= top - barHeight, statusBounds.minX >= center + cameraWidth / 2 {
+                let clearance = x + width - statusBounds.minX + 6
+                scoreEdgeInset = min(max(14, clearance), max(14, trailingWing - 89))
             }
         }
-        let available = top - screen.visibleFrame.minY - presentation.barHeight - 12
+
+        let sportsHeight: CGFloat
+        let contentHeight: CGFloat
         switch mode {
         case .compact:
-            presentation.sportsHeight = 0
-            presentation.contentHeight = 0
+            sportsHeight = 0
+            contentHeight = 0
         case .alert:
-            presentation.sportsHeight = 0
-            presentation.contentHeight = IslandPresentation.alertHeight + IslandPresentation.bottomPadding
+            sportsHeight = 0
+            contentHeight = IslandPresentation.alertHeight + IslandPresentation.bottomPadding
         case .dashboard:
-            sizeDashboard(available: available)
+            let available = top - screen.visibleFrame.minY - barHeight - 12
+            (sportsHeight, contentHeight) = dashboardSize(available: available, hasMusic: hasMusic)
         }
-        let height = presentation.barHeight + presentation.contentHeight + (mode == .compact && idle ? 5 : 0)
-        let frame = NSRect(x: x, y: top - height, width: presentation.width, height: height)
-        if panel.frame != frame { panel.setFrame(frame, display: true) }
+        let grip: CGFloat = mode == .compact && !hasMusic && !hasGame ? 5 : 0
+        let height = barHeight + contentHeight + grip
+        return IslandPresentation.Layout(
+            mode: mode, frame: CGRect(x: x, y: top - height, width: width, height: height),
+            leadingWing: leadingWing, trailingWing: trailingWing, cameraWidth: cameraWidth,
+            barHeight: barHeight, scoreEdgeInset: scoreEdgeInset,
+            sportsHeight: sportsHeight, contentHeight: contentHeight
+        )
     }
 
-    private func sizeDashboard(available: CGFloat) {
+    private func dashboardSize(available: CGFloat, hasMusic: Bool) -> (CGFloat, CGFloat) {
         let games = sports.expandedGames
         let spacing = IslandPresentation.sectionSpacing
         let rows = games.reduce(CGFloat.zero) {
             $0 + IslandPresentation.scoreHeight(hasPlay: sports.play(for: $1) != nil)
         } + IslandPresentation.rowSpacing * CGFloat(max(0, games.count - 1))
-        let hasMusic = spotify.track != nil
         let fixedHeight = IslandPresentation.controlsHeight + IslandPresentation.bottomPadding
             + (hasMusic ? IslandPresentation.musicHeight + spacing : 0)
             + (games.isEmpty ? 0 : spacing)
-        presentation.sportsHeight = min(rows, max(0, available - fixedHeight))
-        presentation.contentHeight = fixedHeight + presentation.sportsHeight
+        let sportsHeight = min(rows, max(0, available - fixedHeight))
+        return (sportsHeight, fixedHeight + sportsHeight)
     }
+
 }
 
 @main

@@ -6,19 +6,52 @@ final class IslandPresentation: ObservableObject {
         case compact, alert, dashboard
     }
 
+    struct Layout: Equatable {
+        var mode: Mode
+        var frame: CGRect
+        var leadingWing: CGFloat
+        var trailingWing: CGFloat
+        var cameraWidth: CGFloat
+        var barHeight: CGFloat
+        var scoreEdgeInset: CGFloat
+        var sportsHeight: CGFloat
+        var contentHeight: CGFloat
+
+        var barFrame: CGRect {
+            CGRect(x: frame.minX, y: frame.maxY - barHeight, width: frame.width, height: barHeight)
+        }
+
+        var musicControlsCenter: CGFloat {
+            leadingWing - IslandPresentation.musicWingWidth / 2 + 5
+        }
+
+        var musicControlsFrame: CGRect {
+            CGRect(x: frame.minX + musicControlsCenter - IslandPresentation.musicControlsWidth / 2,
+                   y: barFrame.minY, width: IslandPresentation.musicControlsWidth, height: barHeight)
+        }
+    }
+
     static let visibilityKey = "island.visible"
+    static let transitionDuration = 0.23
+    nonisolated static let musicControlsWidth: CGFloat = 78
+    nonisolated static let musicWingWidth: CGFloat = 108
     @Published var isVisible = UserDefaults.standard.object(forKey: visibilityKey) as? Bool ?? true
-    @Published var mode: Mode = .compact
-    @Published var pointerInside = false
     @Published var powerOptionsOpen = false
-    @Published var width: CGFloat = 390
-    @Published var leadingWing: CGFloat = 106
-    @Published var trailingWing: CGFloat = 122
-    @Published var cameraWidth: CGFloat = 185
-    @Published var barHeight: CGFloat = 32
-    @Published var scoreEdgeInset: CGFloat = 16
-    @Published var sportsHeight: CGFloat = 0
-    @Published var contentHeight: CGFloat = 0
+    @Published var layout: Layout
+    @Published var canvasFrame: CGRect
+    private(set) var animation: Animation?
+
+    init() {
+        let frame = CGRect(x: 0, y: 0, width: 52, height: 35)
+        layout = Layout(mode: .compact, frame: frame, leadingWing: 12, trailingWing: 12,
+                        cameraWidth: 28, barHeight: 30, scoreEdgeInset: 14, sportsHeight: 0, contentHeight: 0)
+        canvasFrame = frame
+    }
+
+    func updateLayout(_ layout: Layout, animated: Bool) {
+        animation = animated ? .easeInOut(duration: Self.transitionDuration) : nil
+        self.layout = layout
+    }
 
     static let rowSpacing: CGFloat = 0
     static let sectionSpacing: CGFloat = 10
@@ -38,15 +71,15 @@ struct IslandView: View {
     let togglePowerOptions: () -> Void
     let hideIsland: () -> Void
     let quit: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var idle: Bool { spotify.track == nil && sports.displayedGame == nil }
-    private var compactMode: Bool { presentation.mode == .compact }
+    private var layout: IslandPresentation.Layout { presentation.layout }
+    private var compactMode: Bool { layout.mode == .compact }
 
     var body: some View {
         VStack(spacing: 0) {
-            if presentation.mode == .dashboard {
-                Color.clear.frame(height: presentation.barHeight).accessibilityHidden(true)
+            if layout.mode == .dashboard {
+                Color.clear.frame(height: layout.barHeight).accessibilityHidden(true)
             } else {
                 compactBar
             }
@@ -57,7 +90,7 @@ struct IslandView: View {
                     .accessibilityHidden(true)
             }
             Group {
-                switch presentation.mode {
+                switch layout.mode {
                 case .compact:
                     EmptyView()
                 case .alert:
@@ -76,7 +109,7 @@ struct IslandView: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, IslandPresentation.bottomPadding)
-            .frame(height: compactMode ? 0 : presentation.contentHeight, alignment: .top)
+            .frame(height: compactMode ? 0 : layout.contentHeight, alignment: .top)
             .clipped()
             .accessibilityHidden(compactMode)
             .allowsHitTesting(!compactMode)
@@ -87,11 +120,14 @@ struct IslandView: View {
                 isCompact: compactMode
             )
         }
-        .frame(width: presentation.width)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(width: layout.frame.width, height: layout.frame.height, alignment: .top)
+        .offset(x: layout.frame.minX)
+        .animation(presentation.animation, value: layout)
+        // The backing window can grow or shrink without moving the notch on screen.
+        .offset(x: -presentation.canvasFrame.minX)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .foregroundStyle(IslandStyle.text)
         .environment(\.colorScheme, .dark)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.27, extraBounce: 0), value: presentation.mode)
     }
 
     private var compactBar: some View {
@@ -124,12 +160,13 @@ struct IslandView: View {
                         .buttonStyle(IslandIconButtonStyle())
                         .accessibilityLabel(track.playing ? "Pause Spotify" : "Play Spotify")
                     }
-                    .padding(.leading, 10)
+                    .frame(width: IslandPresentation.musicControlsWidth)
+                    .offset(x: layout.musicControlsCenter - layout.leadingWing / 2)
                 }
             }
-            .frame(width: presentation.leadingWing)
+            .frame(width: layout.leadingWing)
 
-            Color.clear.frame(width: presentation.cameraWidth)
+            Color.clear.frame(width: layout.cameraWidth)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
@@ -140,15 +177,15 @@ struct IslandView: View {
                         scoreStrip(game, crestSize: 18, scoreSize: 14)
                         scoreStrip(game, crestSize: 16, scoreSize: 13)
                     }
-                    .padding(.trailing, presentation.scoreEdgeInset)
+                    .padding(.trailing, layout.scoreEdgeInset)
                     .frame(maxWidth: .infinity)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(game.matchup), \(game.score)")
                 }
             }
-            .frame(width: presentation.trailingWing)
+            .frame(width: layout.trailingWing)
         }
-        .frame(height: presentation.barHeight)
+        .frame(height: layout.barHeight)
     }
 
     private func scoreStrip(_ game: SportsGame, crestSize: CGFloat, scoreSize: CGFloat) -> some View {
@@ -176,7 +213,7 @@ struct IslandView: View {
                 .padding(.horizontal, 12)
             }
             .scrollIndicators(.automatic)
-            .frame(height: presentation.sportsHeight)
+            .frame(height: layout.sportsHeight)
             .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 15))
             .onChange(of: sports.moment?.game.id, initial: true) { _, id in
                 if let id { reader.scrollTo(id, anchor: .top) }
