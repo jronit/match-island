@@ -20,6 +20,8 @@ final class IslandHost: NSHostingView<IslandView> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        // The Shelf's own items are already here.
+        if sender.draggingSource is ShelfTracker.TrackingView { return [] }
         draggedURLs = IslandShelf.urls(from: sender.draggingPasteboard)
         let operation = draggingUpdated(sender)
         if !operation.isEmpty { shelfDragChanged?(true) }
@@ -60,8 +62,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let sports = LiveSports()
     private let calendar = MeetingCalendar()
     private let timers = IslandTimers()
+    private let jobs = IslandJobs()
     private let shelf = IslandShelf()
     private let mirror = IslandMirror()
+    private let alerts = AlertCenter()
     private let presentation = IslandPresentation()
     private var panel: IslandPanel?
     private var statusItem: NSStatusItem?
@@ -77,6 +81,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dashboardOpenedByAccessibility = false
     private var previousDashboardFrame: CGRect?
     private var resizeTask: Task<Void, Never>?
+    private var shownAlertID: String?
+    private var pointerAtAlert: CGPoint?
+    private var jobsWereShown = false
+    private var urgencyCheckedAt: TimeInterval = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let launchEvent = NSAppleEventManager.shared().currentAppleEvent
@@ -107,14 +115,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         sports.objectWillChange
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] in self?.syncPanel() }
+            .sink { [weak self] in
+                self?.refreshGoalAlerts()
+                self?.syncPanel()
+            }
             .store(in: &subscriptions)
 
         calendar.$meeting
-            .combineLatest(timers.$session, timers.$completionVisible)
+            .combineLatest(timers.$session, calendar.$joined, alerts.$current)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.syncPanel() }
             .store(in: &subscriptions)
+
+        jobs.$jobs
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] jobs in
+                self?.alerts.refresh(jobs)
+                self?.syncPanel()
+            }
+            .store(in: &subscriptions)
+
+        connectAlerts()
+        jobs.listen()
+        Task.detached(priority: .background) { ShelfTools.removeOldResults() }
 
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.publisher(for: NSWorkspace.willSleepNotification)
@@ -145,6 +168,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         syncPanel(animate: false)
+    }
+
+    private func connectAlerts() {
+        sports.alerts
+            .sink { [weak self] in self?.alert(.goal($0)) }
+            .store(in: &subscriptions)
+
+        jobs.alerts
+            .sink { [weak self] in self?.alert(.job($0)) }
+            .store(in: &subscriptions)
+
+        timers.$justFinished
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] finished in
+                guard let self else { return }
+                if finished, let session = self.timers.session, session.finished {
+                    self.alert(.timer(session))
+                } else {
+                    self.alerts.withdraw(.timer)
+                }
+            }
+            .store(in: &subscriptions)
+
+        calendar.$alertingMeeting
+            .compactMap { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.alert(.meeting($0)) }
+            .store(in: &subscriptions)
+
+        calendar.$meeting
+            .combineLatest(calendar.$joined)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] meeting, joined in
+                guard let self else { return }
+                if let meeting, !joined.contains(meeting.key) {
+                    self.alerts.update(.meeting(meeting))
+                } else {
+                    self.alerts.withdraw(.meeting)
+                }
+            }
+            .store(in: &subscriptions)
+    }
+
+    private func alert(_ alert: IslandAlert) {
+        guard presentation.isVisible else { return }
+        alerts.add(alert)
+    }
+
+    private func refreshGoalAlerts() {
+        for recent in sports.recentMoments.values { alerts.update(.goal(recent.moment)) }
+        alerts.withdrawWaitingGoals(except: Set(sports.recentMoments.keys))
+    }
+
+    private var mostUrgent: UrgentItem? {
+        if let meeting = calendar.meeting, !calendar.joined.contains(meeting.key) { return .meeting }
+        if let job = jobs.jobs.first(where: { $0.state == .needsYou }) { return .job(job.id) }
+        if let session = timers.session, session.isUrgent(at: .now) { return .timer }
+        if let job = jobs.jobs.last(where: { $0.isUrgent(at: .now) }) { return .job(job.id) }
+        return sports.recentMoments.max { $0.value.at < $1.value.at }.map { .game($0.key) }
+    }
+
+    private func updateUrgency() {
+        let urgent = mostUrgent
+        if presentation.urgent != urgent { presentation.urgent = urgent }
     }
 
     private func createMenu() {
@@ -211,16 +299,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
             window.title = "Match Island Settings"
             window.contentMinSize = NSSize(width: 690, height: 455)
-            window.titleVisibility = .hidden
-            window.titlebarAppearsTransparent = true
-            window.isOpaque = false
-            window.backgroundColor = .clear
+            window.toolbarStyle = .unified
             window.appearance = NSAppearance(named: .darkAqua)
-            window.contentView = NSHostingView(rootView: IslandSettings(
+            let host = NSHostingView(rootView: IslandSettings(
                 sports: sports, calendar: calendar, presentation: presentation,
                 setVisibility: { [weak self] visible in self?.setVisibility(visible) },
                 quit: { NSApp.terminate(nil) }
             ))
+            // Puts the page title and its controls in the window's own toolbar.
+            host.sceneBridgingOptions = [.title, .toolbars]
+            window.contentView = host
             window.isReleasedWhenClosed = false
             window.isRestorable = false
             window.center()
@@ -259,8 +347,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.animationBehavior = .none
 
         let host = IslandHost(rootView: IslandView(
-            spotify: spotify, sports: sports, calendar: calendar, timers: timers,
-            shelf: shelf, mirror: mirror, presentation: presentation,
+            spotify: spotify, sports: sports, calendar: calendar, timers: timers, jobs: jobs,
+            shelf: shelf, mirror: mirror, alerts: alerts, presentation: presentation,
             openSettings: { [weak self] in self?.showSettings() },
             openSports: { [weak self] in self?.showSports() },
             setDashboardExpanded: { [weak self] expanded in self?.setDashboardExpanded(expanded) },
@@ -342,7 +430,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let triggerArea = layout.mode == .compact ? layout.frame : layout.barFrame
         let overMusic = !dashboard && spotify.track != nil &&
             layout.musicControlsFrame.insetBy(dx: -5, dy: 0).contains(pointer)
-        let overTimer = !dashboard && timers.session?.finished == false && layout.timerControlFrame.contains(pointer)
+        let overTimer = layout.mode == .compact && timers.session?.finished == false && layout.timerControlFrame.contains(pointer)
 
         // Use the visible layout, not the temporary window bounds used during animation.
         // Give the open island a little slack so incidental edge crossings don't close it.
@@ -350,16 +438,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if insideDashboard || previousDashboardFrame?.contains(pointer) == false {
             previousDashboardFrame = nil
         }
+        // An alert can open beneath a resting pointer. That shouldn't hold it open or expand it.
+        if let start = pointerAtAlert, hypot(pointer.x - start.x, pointer.y - start.y) > 4 { pointerAtAlert = nil }
+        let resting = layout.mode == .alert && pointerAtAlert != nil
         let wantsDashboard = dashboard
             ? insideDashboard || previousDashboardFrame != nil
-            : triggerArea.contains(pointer) && !overMusic && !overTimer
+            : triggerArea.contains(pointer) && !overMusic && !overTimer && !resting
         let now = ProcessInfo.processInfo.systemUptime
+        if now - urgencyCheckedAt > 0.5 {
+            urgencyCheckedAt = now
+            updateUrgency()
+        }
         if pointerWantsDashboard != wantsDashboard || NSEvent.pressedMouseButtons != 0 {
             pointerWantsDashboard = wantsDashboard
             pointerChangedAt = now
         }
 
-        sports.isInteracting = dashboard || overMusic || overTimer
+        alerts.controlsInUse = layout.mode == .compact && (overMusic || overTimer)
+        alerts.held = layout.mode == .alert && !resting && layout.frame.contains(pointer)
         guard !dashboardOpenedByAccessibility, !presentation.shelfReceiving, presentation.utility != .mirror else { return }
         let dwell = wantsDashboard ? 0.15 : 0.23
         guard wantsDashboard != dashboardOpen, now - pointerChangedAt >= dwell else { return }
@@ -378,20 +474,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dashboardOpen = false
             dashboardOpenedByAccessibility = false
             closeDashboardOptions()
-            sports.isInteracting = false
+            presentation.lifted = nil
+            alerts.reset()
+            jobsWereShown = false
             pointerWantsDashboard = false
             return
         }
-        let mode: IslandPresentation.Mode
-        if dashboardOpen || presentation.powerOptionsOpen {
-            mode = .dashboard
-        } else if sports.moment != nil {
-            mode = .alert
-        } else if timers.completionVisible {
-            mode = .timerAlert
-        } else {
-            mode = .compact
+        updateUrgency()
+        let showsDashboard = dashboardOpen || presentation.powerOptionsOpen
+        if !showsDashboard {
+            if presentation.lifted != nil { presentation.lifted = nil }
+        } else if presentation.layout.mode != .dashboard {
+            presentation.lifted = presentation.urgent
         }
+        if showsDashboard {
+            if presentation.utility != .mirror { jobsWereShown = true }
+        } else if jobsWereShown {
+            jobsWereShown = false
+            jobs.clearFinished()
+        }
+        // Mirror only leaves room for a meeting, so other alerts wait until it closes.
+        alerts.dashboardChanged(open: showsDashboard, showing: !showsDashboard ? []
+            : (presentation.utility == .mirror ? [.meeting] : Set(IslandAlert.Kind.allCases)))
+        if shownAlertID != alerts.current?.id {
+            shownAlertID = alerts.current?.id
+            pointerAtAlert = shownAlertID == nil ? nil : NSEvent.mouseLocation
+        }
+        let mode: IslandPresentation.Mode = showsDashboard ? .dashboard : (alerts.current == nil ? .compact : .alert)
 
         guard let layout = panelLayout(for: mode) else { return }
         let visible = panel.isVisible
@@ -455,7 +564,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hasMusic = spotify.track != nil
         let activityCount = (calendar.meeting == nil ? 0 : 1) + (timers.session == nil ? 0 : 1)
         let scoreWidth: CGFloat = sports.displayedGame == nil ? 0 : 124
-        let activityWidth = activityCount == 0 ? 0 : CGFloat(activityCount) * IslandPresentation.badgeWidth + 14
+        // A job that's simply running gives up its place when the bar is already full.
+        let showsJobs = jobs.foremost.map { $0.state != .working || activityCount < 2 } ?? false
+        let badgesWidth = CGFloat(activityCount) * IslandPresentation.badgeWidth
+            + (showsJobs ? IslandPresentation.jobBadgeWidth : 0)
+        let activityWidth = badgesWidth == 0 ? 0 : badgesWidth + 14
         let compactTrailingWing = max(12, scoreWidth + activityWidth)
         let leadingWing: CGFloat
         let trailingWing: CGFloat
@@ -463,10 +576,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             leadingWing = hasMusic ? IslandPresentation.musicWingWidth : 12
             trailingWing = compactTrailingWing
         } else {
-            let panelWidth: CGFloat = mode == .dashboard ? 454 : 407
-            let wing = max(124, (panelWidth - cameraWidth) / 2)
-            leadingWing = wing
-            trailingWing = mode == .dashboard ? wing : max(wing, compactTrailingWing)
+            // Alerts carry one message, so the bar's score and badges step aside and both wings match.
+            let panelWidth = mode == .dashboard ? IslandPresentation.dashboardWidth : IslandPresentation.alertWidth
+            leadingWing = max(IslandPresentation.musicWingWidth, (panelWidth - cameraWidth) / 2)
+            trailingWing = leadingWing
         }
 
         let width = cameraWidth + leadingWing + trailingWing
@@ -489,42 +602,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             contentHeight = 0
         case .alert:
             sportsHeight = 0
-            contentHeight = IslandPresentation.alertHeight + IslandPresentation.bottomPadding
-        case .timerAlert:
-            sportsHeight = 0
-            contentHeight = IslandPresentation.activityHeight + IslandPresentation.bottomPadding
+            let height = switch alerts.current {
+            case .goal(let moment): IslandPresentation.goalHeight(for: moment.alertDetail)
+            case .job(let job): IslandPresentation.jobAlertHeight(for: job.detail)
+            default: IslandPresentation.activityHeight
+            }
+            contentHeight = height + IslandPresentation.bottomPadding
         case .dashboard:
             let available = top - screen.visibleFrame.minY - barHeight - 12
             (sportsHeight, contentHeight) = dashboardSize(available: available, hasMusic: hasMusic)
         }
-        let grip: CGFloat = mode == .compact && !hasMusic && scoreWidth == 0 && activityCount == 0 ? 5 : 0
+        let grip: CGFloat = mode == .compact && !hasMusic && scoreWidth == 0 && activityWidth == 0 ? 5 : 0
         let height = barHeight + contentHeight + grip
         return IslandPresentation.Layout(
             mode: mode, frame: CGRect(x: x, y: top - height, width: width, height: height),
             leadingWing: leadingWing, trailingWing: trailingWing, cameraWidth: cameraWidth,
             barHeight: barHeight, scoreEdgeInset: scoreEdgeInset,
-            sportsHeight: sportsHeight, contentHeight: contentHeight
+            sportsHeight: sportsHeight, contentHeight: contentHeight, showsJobs: showsJobs
         )
     }
 
     private func dashboardSize(available: CGFloat, hasMusic: Bool) -> (CGFloat, CGFloat) {
         let spacing = IslandPresentation.sectionSpacing
         if presentation.utility == .mirror {
-            return (0, IslandPresentation.mirrorHeight + IslandPresentation.controlsHeight + IslandPresentation.bottomPadding + spacing)
+            let meetingHeight = calendar.meeting == nil ? 0 : IslandPresentation.activityHeight + spacing
+            return (0, meetingHeight + IslandPresentation.mirrorHeight + IslandPresentation.controlsHeight
+                + IslandPresentation.bottomPadding + spacing)
         }
         let games = sports.expandedGames
         let rows = games.reduce(CGFloat.zero) { height, game in
             let showCatchUp = presentation.catchUpGameID == game.id && game.isLive
-            return height + IslandPresentation.scoreHeight(
+            return height + IslandPresentation.gameHeight(
                 hasPlay: sports.play(for: game) != nil,
                 catchUpCount: showCatchUp ? sports.recentPlays(for: game).count : nil
             )
-        } + IslandPresentation.rowSpacing * CGFloat(max(0, games.count - 1))
+        } + IslandPresentation.gameSpacing * CGFloat(max(0, games.count - 1))
         let timerHeight = presentation.timerSetupOpen ? IslandPresentation.timerSetupHeight
             : (timers.session == nil ? 0 : IslandPresentation.activityHeight)
         let fixedHeight = IslandPresentation.controlsHeight + IslandPresentation.bottomPadding
             + (hasMusic ? IslandPresentation.musicHeight + spacing : 0)
             + (calendar.meeting == nil ? 0 : IslandPresentation.activityHeight + spacing)
+            + (jobs.jobs.isEmpty ? 0 : IslandPresentation.jobsHeight(jobs.visible.count) + spacing)
             + (timerHeight == 0 ? 0 : timerHeight + spacing)
             + (presentation.utility == .shelf ? IslandPresentation.shelfHeight + spacing : 0)
             + (games.isEmpty ? 0 : spacing)

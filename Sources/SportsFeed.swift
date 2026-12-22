@@ -194,6 +194,7 @@ struct SportsGame: Identifiable, Equatable, Sendable {
 
     var id: String { "\(league.id):\(eventID)" }
     var isLive: Bool { state == "in" }
+    var isReplay: Bool { eventID == "replay" }
     var score: String { "\(home.score.map(String.init) ?? "–")–\(away.score.map(String.init) ?? "–")" }
     var matchup: String { "\(home.team.displayName) vs \(away.team.displayName)" }
 }

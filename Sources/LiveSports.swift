@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 @MainActor
@@ -5,14 +6,21 @@ final class LiveSports: ObservableObject {
     @Published private(set) var preferences: SportsPreferences
     @Published private(set) var liveGames: [SportsGame] = []
     @Published private(set) var upcomingIndividualGames: [SportsGame] = []
-    @Published private(set) var moment: ScoreMoment?
+    /// Score changes from the past minute, by game.
+    @Published private(set) var recentMoments: [SportsGame.ID: RecentMoment] = [:]
     @Published private(set) var latestPlays: [SportsGame.ID: ScoringPlay] = [:]
     @Published private(set) var scoringHistory: [SportsGame.ID: [TimedScoringPlay]] = [:]
     @Published private(set) var isRefreshing = false
     @Published private(set) var unavailableLeagues: Set<String> = []
 
     let feed = ESPNFeed()
-    var isInteracting = false
+    /// Sends each score change that should alert.
+    let alerts = PassthroughSubject<ScoreMoment, Never>()
+
+    struct RecentMoment: Equatable {
+        var moment: ScoreMoment
+        let at: Date
+    }
 
     var scheduleLeagues: [League] {
         let favorites = preferences.teams.compactMap(\.league) +
@@ -50,7 +58,6 @@ final class LiveSports: ObservableObject {
     private var polling: Task<Void, Never>?
     private var discovery: Task<Void, Never>?
     private var clubCompetitions: [FollowedTeam.ID: Set<League>] = [:]
-    private var celebration: Task<Void, Never>?
     private var playRequests: [SportsGame.ID: Task<Void, Never>] = [:]
     private var requestedScores: [SportsGame.ID: String] = [:]
     private var nextPlayRetry: [SportsGame.ID: Date] = [:]
@@ -65,23 +72,22 @@ final class LiveSports: ObservableObject {
     }
 
     var displayedGame: SportsGame? {
-        replayGame ?? moment?.game ?? liveGames.first
+        replayGame ?? liveGames.first
     }
 
     var expandedGames: [SportsGame] {
         var games = liveGames
         if let replayGame { games.insert(replayGame, at: 0) }
-        if let moment, !games.contains(where: { $0.id == moment.game.id }) {
-            games.insert(moment.game, at: 0)
-        }
+        // Keep a game that ended on a score in view for its last moment.
+        let ended = recentMoments.values.sorted { $0.at < $1.at }.map(\.moment.game)
+        for game in ended where !games.contains(where: { $0.id == game.id }) { games.insert(game, at: 0) }
         return games
     }
 
     func play(for game: SportsGame) -> ScoringPlay? {
-        if let moment, moment.game.id == game.id {
-            return ScoringPlay(player: moment.title, description: moment.detail)
+        latestPlays[game.id] ?? recentMoments[game.id].map {
+            ScoringPlay(player: $0.moment.title, description: $0.moment.detail)
         }
-        return latestPlays[game.id]
     }
 
     func recentPlays(for game: SportsGame) -> [TimedScoringPlay] {
@@ -144,7 +150,7 @@ final class LiveSports: ObservableObject {
     func setAlerts(_ alerts: ScoreAlerts) {
         var updated = preferences
         updated.alerts = alerts
-        if alerts == .off { clearMoment() }
+        if alerts == .off { recentMoments = [:] }
         save(updated)
     }
 
@@ -217,7 +223,7 @@ final class LiveSports: ObservableObject {
 
     func replayGoal() {
         replay?.cancel()
-        clearMoment()
+        recentMoments = recentMoments.filter { !$0.value.moment.game.isReplay }
         let previous = Self.sampleGame(scored: false)
         replayGame = previous
         replay = Task {
@@ -225,11 +231,13 @@ final class LiveSports: ObservableObject {
                 try await Task.sleep(for: .seconds(3))
                 let scored = Self.sampleGame(scored: true)
                 replayGame = scored
-                if !isInteracting, let moment = ScoreMoment(from: previous, to: scored, alerts: .everyScore) {
-                    show(.init(replay: moment))
+                if let moment = ScoreMoment(from: previous, to: scored, alerts: .everyScore) {
+                    record(.init(replay: moment))
+                    alerts.send(.init(replay: moment))
                 }
                 try await Task.sleep(for: .seconds(8))
                 replayGame = nil
+                recentMoments[scored.id] = nil
             } catch {}
         }
     }
@@ -239,7 +247,8 @@ final class LiveSports: ObservableObject {
         let previous = preferences
         preferences = updated
         if let data = try? JSONEncoder().encode(updated) { defaults.set(data, forKey: preferencesKey) }
-        if let moment, replayGame == nil, !updated.includes(moment.game) { clearMoment() }
+        let kept = recentMoments.filter { $0.value.moment.game.isReplay || updated.includes($0.value.moment.game) }
+        if kept != recentMoments { recentMoments = kept }
         if previous.sports != updated.sports || previous.leagues != updated.leagues || previous.teams != updated.teams {
             refreshNow()
         } else if previous.trackedLeagues != updated.trackedLeagues {
@@ -296,10 +305,8 @@ final class LiveSports: ObservableObject {
 
         updateLiveGames(at: now)
         isRefreshing = false
-        guard replayGame == nil, !isInteracting else { return }
-        if let next = moments.sorted(by: { precedes($0.game, $1.game) }).first {
-            show(next)
-        }
+        moments.forEach(record)
+        if let next = moments.min(by: { precedes($0.game, $1.game) }) { alerts.send(next) }
     }
 
     private func updateLiveGames(at now: Date) {
@@ -315,7 +322,7 @@ final class LiveSports: ObservableObject {
         if upcomingIndividualGames != upcoming { upcomingIndividualGames = upcoming }
         // Retain a just-finished game's description while it remains in the feed.
         let retained = Set(snapshots.values.flatMap(\.games).filter(preferences.includes).map(\.id))
-        let expired = requestedScores.keys.filter { !retained.contains($0) && moment?.game.id != $0 }
+        let expired = requestedScores.keys.filter { !retained.contains($0) && recentMoments[$0] == nil }
         for id in expired {
             playRequests.removeValue(forKey: id)?.cancel()
             requestedScores.removeValue(forKey: id)
@@ -336,12 +343,13 @@ final class LiveSports: ObservableObject {
         return lhs.id < rhs.id
     }
 
-    private func show(_ newMoment: ScoreMoment) {
-        celebration?.cancel()
-        moment = newMoment
-        celebration = Task {
-            try? await Task.sleep(for: .seconds(6))
-            if !Task.isCancelled { clearMoment() }
+    private func record(_ moment: ScoreMoment) {
+        let id = moment.game.id
+        let recent = RecentMoment(moment: moment, at: .now)
+        recentMoments[id] = recent
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            if self?.recentMoments[id]?.at == recent.at { self?.recentMoments[id] = nil }
         }
     }
 
@@ -372,8 +380,8 @@ final class LiveSports: ObservableObject {
                 }
                 guard let play = details?.matching else { continue }
                 self.latestPlays[id] = play
-                if self.moment?.game.id == id && self.moment?.game.score == game.score {
-                    self.moment = ScoreMoment(game: game, play: play)
+                if self.recentMoments[id]?.moment.game.score == game.score {
+                    self.recentMoments[id]?.moment = ScoreMoment(game: game, play: play)
                 }
                 self.playRequests.removeValue(forKey: id)
                 return
@@ -383,11 +391,6 @@ final class LiveSports: ObservableObject {
                 self?.playRequests.removeValue(forKey: id)
             }
         }
-    }
-
-    private func clearMoment() {
-        celebration?.cancel()
-        moment = nil
     }
 
     private static func sampleGame(scored: Bool) -> SportsGame {

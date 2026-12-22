@@ -2,15 +2,16 @@ import SwiftUI
 
 struct MeetingRow: View {
     let meeting: UpcomingMeeting
+    let join: () -> Void
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            HStack(spacing: 11) {
+            HStack(spacing: 8) {
                 Image(systemName: "calendar")
-                    .foregroundStyle(IslandStyle.signal)
-                    .frame(width: 24)
+                    .foregroundStyle(IslandStyle.muted)
+                    .frame(width: 20)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(meeting.title)
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
@@ -21,15 +22,57 @@ struct MeetingRow: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 5)
-                if let url = meeting.joinURL {
-                    Button("Join") { NSWorkspace.shared.open(url) }
+                if meeting.joinURL != nil {
+                    Button("Join", action: join)
                         .buttonStyle(UtilityButtonStyle(prominent: true))
                         .accessibilityLabel("Join \(meeting.title)")
                 }
             }
-            .padding(.horizontal, 12)
             .frame(height: IslandPresentation.activityHeight)
-            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 13))
+        }
+    }
+}
+
+struct JobRow: View {
+    let job: Job
+    /// Nil when there is no app to go to.
+    let open: (() -> Void)?
+    var detailLines = 1
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            HStack(spacing: 8) {
+                Image(systemName: job.icon)
+                    .foregroundStyle(IslandStyle.muted)
+                    .frame(width: 20)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(job.title)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(job.status(at: context.date))
+                            .font(.system(size: 13, weight: .medium)).monospacedDigit()
+                            .foregroundStyle(IslandStyle.muted)
+                            .fixedSize()
+                    }
+                    .lineLimit(1)
+                    if let detail = job.detail {
+                        Text(detail)
+                            .font(.system(size: IslandPresentation.jobDetailSize))
+                            .foregroundStyle(IslandStyle.muted)
+                            .lineLimit(detailLines)
+                            .help(detail)
+                    }
+                }
+                Spacer(minLength: 5)
+                if let open {
+                    Button("Open", action: open)
+                        .buttonStyle(UtilityButtonStyle(prominent: job.state == .needsYou))
+                        .accessibilityLabel("Open \(job.title)")
+                }
+            }
+            .frame(height: detailLines == 1 ? IslandPresentation.activityHeight
+                   : IslandPresentation.jobAlertHeight(for: job.detail))
         }
     }
 }
@@ -44,16 +87,16 @@ struct TimerRow: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             HStack(spacing: 8) {
                 Image(systemName: session.finished ? "checkmark.circle" : session.kind.icon)
-                    .foregroundStyle(IslandStyle.signal)
-                    .frame(width: 24)
+                    .foregroundStyle(IslandStyle.muted)
+                    .frame(width: 20)
                     .accessibilityHidden(true)
                 Text(session.finished ? "\(session.kind.rawValue) complete" : session.kind.rawValue)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                 if !session.finished {
                     Text(session.countdown(at: context.date))
-                        .font(.system(size: 15, weight: .medium, design: .monospaced))
-                        .foregroundStyle(session.paused ? IslandStyle.muted : IslandStyle.signal)
+                        .font(.system(size: 13, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(session.paused ? IslandStyle.faint : IslandStyle.muted)
                 }
                 Spacer(minLength: 4)
                 if session.finished {
@@ -68,9 +111,7 @@ struct TimerRow: View {
                         .buttonStyle(UtilityButtonStyle())
                 }
             }
-            .padding(.horizontal, 12)
             .frame(height: IslandPresentation.activityHeight)
-            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 13))
         }
     }
 }
@@ -105,10 +146,8 @@ struct TimerSetup: View {
                 Spacer(minLength: 0)
             }
         }
-        .font(.system(size: 11, weight: .medium))
+        .font(.system(size: 12, weight: .medium))
         .buttonStyle(UtilityButtonStyle())
-        .padding(.horizontal, 12)
         .frame(height: IslandPresentation.timerSetupHeight)
-        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 13))
     }
 }

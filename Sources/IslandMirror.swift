@@ -112,17 +112,16 @@ struct MirrorPane: View {
                 Spacer()
                 Button(action: close) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(width: 27, height: 25)
+                        .font(.system(size: 10, weight: .semibold))
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(IslandIconButtonStyle())
                 .accessibilityLabel("Close Mirror")
                 .help("Close Mirror")
             }
-            .padding(.horizontal, 4)
             ZStack {
-                Color.black
+                IslandStyle.fill
                 CameraPreview(videoLayer: mirror.previewLayer, isLive: mirror.state == .live)
                     .opacity(mirror.state == .live ? 1 : 0)
                     .accessibilityHidden(mirror.state != .live)

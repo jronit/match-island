@@ -12,7 +12,7 @@
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Match Island reads the current track and controls playback in Spotify.</string>
+    <string>Match Island reads the current track and controls playback in Spotify, and brings the right Terminal tab forward when a coding agent or command needs you.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Match Island reads your Calendar events to show upcoming meetings and their join links.</string>
     <key>NSCameraUsageDescription</key>

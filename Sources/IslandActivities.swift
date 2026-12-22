@@ -3,10 +3,14 @@ import Combine
 import EventKit
 
 struct UpcomingMeeting: Equatable {
+    let id: String
     let title: String
     let start: Date
     let location: String?
     let joinURL: URL?
+
+    /// A rescheduled meeting counts as a new one.
+    var key: String { "\(id):\(start.timeIntervalSince1970)" }
 
     func countdown(at now: Date) -> String {
         let seconds = start.timeIntervalSince(now)
@@ -43,7 +47,12 @@ final class MeetingCalendar: ObservableObject {
     @Published private(set) var requestingAccess = false
     @Published private(set) var enabled = UserDefaults.standard.object(forKey: "meetings.enabled") as? Bool ?? true
 
+    /// Set once per meeting, a minute before it starts.
+    @Published private(set) var alertingMeeting: UpcomingMeeting?
+    @Published private(set) var joined: Set<String> = []
+
     static let leadMinutes = 5
+    static let alertLead: TimeInterval = 60
     var hasAccess: Bool { authorization == .fullAccess }
     var needsSystemSettings: Bool { authorization == .denied || authorization == .restricted }
 
@@ -51,12 +60,15 @@ final class MeetingCalendar: ObservableObject {
     private var observation: AnyCancellable?
     private var refreshTimer: Timer?
     private var preview = false
+    private var alerted: Set<String> = []
+    private var alertTask: Task<Void, Never>?
 
     func start(preview: Bool) {
         self.preview = preview
         if preview {
-            meeting = UpcomingMeeting(title: "Design review", start: Date().addingTimeInterval(180),
+            meeting = UpcomingMeeting(id: "preview", title: "Design review", start: Date().addingTimeInterval(80),
                                       location: nil, joinURL: URL(string: "https://meet.google.com/"))
+            scheduleAlert()
             return
         }
 
@@ -102,6 +114,7 @@ final class MeetingCalendar: ObservableObject {
         if authorization != status { authorization = status }
         guard enabled, hasAccess else {
             if meeting != nil { meeting = nil }
+            scheduleAlert()
             return
         }
         let now = Date()
@@ -117,15 +130,39 @@ final class MeetingCalendar: ObservableObject {
 
             let url = UpcomingMeeting.joinURL(eventURL: event.url, location: event.location, notes: event.notes)
             guard url != nil || !(event.attendees ?? []).isEmpty else { return nil }
-            return UpcomingMeeting(title: event.title?.isEmpty == false ? event.title : "Meeting",
+            return UpcomingMeeting(id: event.calendarItemIdentifier, title: event.title?.isEmpty == false ? event.title : "Meeting",
                                    start: event.startDate, location: url == nil ? event.location : nil, joinURL: url)
         }
         let next = candidates.min { lhs, rhs in
             // Keep Join handy briefly after start while still surfacing an imminent meeting.
             if (lhs.start >= now) != (rhs.start >= now) { return lhs.start >= now }
+            if lhs.start == rhs.start { return lhs.id < rhs.id }
             return lhs.start >= now ? lhs.start < rhs.start : lhs.start > rhs.start
         }
         if meeting != next { meeting = next }
+        scheduleAlert()
+    }
+
+    func join(_ meeting: UpcomingMeeting) {
+        guard let url = meeting.joinURL else { return }
+        joined.insert(meeting.key)
+        NSWorkspace.shared.open(url)
+    }
+
+    /// Runs on every refresh too, so waking from sleep inside the window still alerts.
+    private func scheduleAlert() {
+        alertTask?.cancel()
+        guard let meeting, !alerted.contains(meeting.key), !joined.contains(meeting.key) else { return }
+        let wait = meeting.start.timeIntervalSinceNow - Self.alertLead
+        if wait <= 0 {
+            alerted.insert(meeting.key)
+            if meeting.start.timeIntervalSinceNow > -60 { alertingMeeting = meeting }
+            return
+        }
+        alertTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            if !Task.isCancelled { self?.scheduleAlert() }
+        }
     }
 }
 
@@ -143,6 +180,8 @@ struct TimerSession: Codable, Equatable {
     var finished: Bool { deadline == nil && pausedSeconds == 0 }
     var paused: Bool { deadline == nil && !finished }
 
+    func isUrgent(at now: Date) -> Bool { finished || (!paused && secondsLeft(at: now) <= 60) }
+
     func secondsLeft(at now: Date) -> TimeInterval {
         max(0, deadline?.timeIntervalSince(now) ?? pausedSeconds)
     }
@@ -156,11 +195,11 @@ struct TimerSession: Codable, Equatable {
 @MainActor
 final class IslandTimers: ObservableObject {
     @Published private(set) var session: TimerSession?
-    @Published private(set) var completionVisible = false
+    /// Finished, and not yet dismissed or restarted, since the app opened.
+    @Published private(set) var justFinished = false
     private let defaults: UserDefaults?
     private let key = "activities.timer"
     private var deadlineTask: Task<Void, Never>?
-    private var completionTask: Task<Void, Never>?
 
     init(defaults: UserDefaults? = .standard) {
         self.defaults = defaults
@@ -171,8 +210,7 @@ final class IslandTimers: ObservableObject {
     }
 
     func start(_ kind: TimerSession.Kind, minutes: Int) {
-        completionVisible = false
-        completionTask?.cancel()
+        justFinished = false
         update(TimerSession(kind: kind, deadline: Date().addingTimeInterval(Double(minutes * 60)), pausedSeconds: 0))
     }
 
@@ -194,20 +232,15 @@ final class IslandTimers: ObservableObject {
     }
 
     func dismiss() {
-        completionTask?.cancel()
-        completionVisible = false
+        justFinished = false
         update(nil)
     }
 
     private func finish() {
         guard let session else { return }
         update(TimerSession(kind: session.kind, deadline: nil, pausedSeconds: 0))
-        completionVisible = true
+        justFinished = true
         NSSound.beep()
-        completionTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(8))
-            if !Task.isCancelled { self?.completionVisible = false }
-        }
     }
 
     private func update(_ session: TimerSession?) {
