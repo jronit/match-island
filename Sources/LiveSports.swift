@@ -1,0 +1,381 @@
+import SwiftUI
+
+@MainActor
+final class LiveSports: ObservableObject {
+    @Published private(set) var preferences: SportsPreferences
+    @Published private(set) var liveGames: [SportsGame] = []
+    @Published private(set) var upcomingIndividualGames: [SportsGame] = []
+    @Published private(set) var moment: ScoreMoment?
+    @Published private(set) var latestPlays: [SportsGame.ID: ScoringPlay] = [:]
+    @Published private(set) var isRefreshing = false
+    @Published private(set) var unavailableLeagues: Set<String> = []
+
+    let feed = ESPNFeed()
+    var isInteracting = false
+
+    var scheduleLeagues: [League] {
+        let favorites = preferences.teams.compactMap(\.league) +
+            preferences.individualGames.values.map(\.league)
+        let explicit = League.catalog.filter {
+            preferences.leagues.contains($0.id) || preferences.sports.contains($0.sport)
+        }
+        let known = favorites + explicit + clubCompetitions.values.flatMap { $0 }
+        let ids = Set(known.map(\.id))
+        if ids.isEmpty {
+            let defaults = ["nba", "nfl", "nhl", "eng.1", "uefa.champions"]
+            return League.catalog.filter { defaults.contains($0.id) }
+        }
+        let catalog = League.catalog.filter { ids.contains($0.id) }
+        let catalogIDs = Set(catalog.map(\.id))
+        let extra = Dictionary(known.filter { !catalogIDs.contains($0.id) }.map { ($0.id, $0) },
+                               uniquingKeysWith: { first, _ in first })
+        return catalog + extra.values.sorted { $0.id < $1.id }
+    }
+
+    private struct Snapshot {
+        let games: [SportsGame]
+        let fetchedAt: Date
+    }
+
+    private struct FeedResult: Sendable {
+        let league: League
+        let games: [SportsGame]?
+    }
+
+    private let defaults: UserDefaults
+    private let preferencesKey = "sports.preferences.v1"
+    private var snapshots: [String: Snapshot] = [:]
+    private var nextFetch: [String: Date] = [:]
+    private var polling: Task<Void, Never>?
+    private var discovery: Task<Void, Never>?
+    private var clubCompetitions: [FollowedTeam.ID: Set<League>] = [:]
+    private var celebration: Task<Void, Never>?
+    private var playRequests: [SportsGame.ID: Task<Void, Never>] = [:]
+    private var requestedScores: [SportsGame.ID: String] = [:]
+    private var replay: Task<Void, Never>?
+    @Published private(set) var replayGame: SportsGame?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        preferences = defaults.data(forKey: preferencesKey)
+            .flatMap { try? JSONDecoder().decode(SportsPreferences.self, from: $0) } ?? .init()
+        updateLiveGames(at: .now)
+    }
+
+    var displayedGame: SportsGame? {
+        replayGame ?? moment?.game ?? liveGames.first
+    }
+
+    var expandedGames: [SportsGame] {
+        var games = liveGames
+        if let replayGame { games.insert(replayGame, at: 0) }
+        if let moment, !games.contains(where: { $0.id == moment.game.id }) {
+            games.insert(moment.game, at: 0)
+        }
+        return games
+    }
+
+    func play(for game: SportsGame) -> ScoringPlay? {
+        if let moment, moment.game.id == game.id {
+            return ScoringPlay(player: moment.title, description: moment.detail)
+        }
+        return latestPlays[game.id]
+    }
+
+    func toggle(_ sport: Sport) {
+        var updated = preferences
+        if updated.sports.remove(sport) == nil { updated.sports.insert(sport) }
+        save(updated)
+    }
+
+    func toggle(_ league: League) {
+        var updated = preferences
+        if updated.leagues.remove(league.id) == nil { updated.leagues.insert(league.id) }
+        save(updated)
+    }
+
+    func toggle(_ game: SportsGame) {
+        if preferences.includes(game) {
+            stopFollowing(game)
+        } else {
+            var updated = preferences
+            updated.follow(game)
+            save(updated)
+        }
+    }
+
+    func stopFollowing(_ game: SportsGame) {
+        var updated = preferences
+        updated.stopFollowing(game)
+        save(updated)
+    }
+
+    func toggle(_ team: SportsTeam, in league: League) {
+        toggle(FollowedTeam(team, in: league))
+    }
+
+    func toggle(_ team: FollowedTeam) {
+        if preferences.teams.contains(where: { $0.id == team.id }) {
+            unfollowTeam(team.id)
+        } else {
+            var updated = preferences
+            updated.teams.append(team)
+            save(updated)
+        }
+    }
+
+    func unfollowTeam(_ id: FollowedTeam.ID) {
+        var updated = preferences
+        updated.teams.removeAll { $0.id == id }
+        save(updated)
+    }
+
+    func setAlerts(_ alerts: ScoreAlerts) {
+        var updated = preferences
+        updated.alerts = alerts
+        if alerts == .off { clearMoment() }
+        save(updated)
+    }
+
+    func refreshNow() {
+        discoverClubCompetitions()
+        startPolling()
+    }
+
+    private var trackedLeagues: [League] {
+        let leagues = preferences.trackedLeagues
+        let known = Set(leagues.map(\.id))
+        let extra = clubCompetitions.values.flatMap { $0 }.filter { !known.contains($0.id) }
+        let unique = Dictionary(extra.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return leagues + unique.values.sorted { $0.id < $1.id }
+    }
+
+    private func discoverClubCompetitions() {
+        discovery?.cancel()
+        let clubs = preferences.teams.filter { $0.league?.sport == .soccer }
+        let ids = Set(clubs.map(\.id))
+        clubCompetitions = clubCompetitions.filter { ids.contains($0.key) }
+        guard !clubs.isEmpty else { return }
+
+        let feed = self.feed
+        discovery = Task { [weak self] in
+            while !Task.isCancelled {
+                let competitions = await withTaskGroup(of: (String, Set<League>).self) { group in
+                    for club in clubs {
+                        group.addTask { (club.id, await feed.soccerCompetitions(for: club)) }
+                    }
+                    var found: [String: Set<League>] = [:]
+                    for await (id, leagues) in group where !leagues.isEmpty { found[id] = leagues }
+                    return found
+                }
+                guard !Task.isCancelled, let self else { return }
+                let before = self.trackedLeagues
+                self.clubCompetitions.merge(competitions) { earlier, latest in earlier.union(latest) }
+                if before != self.trackedLeagues { self.startPolling() }
+                try? await Task.sleep(for: .seconds(1_800))
+            }
+        }
+    }
+
+    private func startPolling() {
+        polling?.cancel()
+        let leagues = trackedLeagues
+        let ids = Set(leagues.map(\.id))
+        snapshots = snapshots.filter { ids.contains($0.key) }
+        unavailableLeagues.formIntersection(ids)
+        updateLiveGames(at: .now)
+        guard !leagues.isEmpty else {
+            isRefreshing = false
+            return
+        }
+        nextFetch.removeAll()
+
+        polling = Task { [weak self] in
+            while !Task.isCancelled, let self {
+                let now = Date()
+                let due = leagues.filter { (self.nextFetch[$0.id] ?? .distantPast) <= now }
+                if !due.isEmpty {
+                    await self.refresh(due)
+                }
+                guard !Task.isCancelled else { return }
+                let next = self.nextFetch.values.min() ?? now
+                try? await Task.sleep(for: .seconds(max(1, next.timeIntervalSinceNow)))
+            }
+        }
+    }
+
+    func replayGoal() {
+        replay?.cancel()
+        clearMoment()
+        let previous = Self.sampleGame(scored: false)
+        replayGame = previous
+        replay = Task {
+            do {
+                try await Task.sleep(for: .seconds(3))
+                let scored = Self.sampleGame(scored: true)
+                replayGame = scored
+                if !isInteracting, let moment = ScoreMoment(from: previous, to: scored, alerts: .everyScore) {
+                    show(.init(replay: moment))
+                }
+                try await Task.sleep(for: .seconds(8))
+                replayGame = nil
+            } catch {}
+        }
+    }
+
+    private func save(_ updated: SportsPreferences) {
+        guard updated != preferences else { return }
+        let previous = preferences
+        preferences = updated
+        if let data = try? JSONEncoder().encode(updated) { defaults.set(data, forKey: preferencesKey) }
+        if let moment, replayGame == nil, !updated.includes(moment.game) { clearMoment() }
+        if previous.sports != updated.sports || previous.leagues != updated.leagues || previous.teams != updated.teams {
+            refreshNow()
+        } else if previous.trackedLeagues != updated.trackedLeagues {
+            startPolling()
+        } else {
+            updateLiveGames(at: .now)
+        }
+    }
+
+    private func refresh(_ leagues: [League]) async {
+        isRefreshing = true
+        let feed = self.feed
+        let results = await withTaskGroup(of: FeedResult.self, returning: [FeedResult].self) { group in
+            for league in leagues {
+                group.addTask { FeedResult(league: league, games: try? await feed.games(in: league)) }
+            }
+            var responses: [FeedResult] = []
+            for await response in group { responses.append(response) }
+            return responses
+        }
+        guard !Task.isCancelled else { return }
+
+        let now = Date()
+        var moments: [ScoreMoment] = []
+        for result in results {
+            let id = result.league.id
+            guard let games = result.games else {
+                unavailableLeagues.insert(id)
+                nextFetch[id] = now.addingTimeInterval(30)
+                continue
+            }
+            let snapshot = snapshots[id]
+            let fresh = snapshot.map { now.timeIntervalSince($0.fetchedAt) <= 45 } ?? false
+            let previousGames = Dictionary((snapshot?.games ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for game in games where preferences.includes(game) {
+                let old = previousGames[game.id]
+                let change = old.flatMap {
+                    ScoreMoment(from: $0, to: game, alerts: preferences.alerts == .everyScore ? .everyScore : .keyMoments)
+                }
+                let alert = old.flatMap { fresh ? ScoreMoment(from: $0, to: game, alerts: preferences.alerts) : nil }
+                if let alert { moments.append(alert) }
+                if let change {
+                    latestPlays[game.id] = ScoringPlay(player: change.title, description: change.detail)
+                }
+                if change != nil || (game.isLive && requestedScores[game.id] == nil) {
+                    requestPlay(for: game, previous: old)
+                }
+            }
+            unavailableLeagues.remove(id)
+            snapshots[id] = Snapshot(games: games, fetchedAt: now)
+            let live = games.contains { $0.isLive && preferences.includes($0) }
+            nextFetch[id] = now.addingTimeInterval(live ? 15 : 60)
+        }
+
+        updateLiveGames(at: now)
+        isRefreshing = false
+        guard replayGame == nil, !isInteracting else { return }
+        if let next = moments.sorted(by: { precedes($0.game, $1.game) }).first {
+            show(next)
+        }
+    }
+
+    private func updateLiveGames(at now: Date) {
+        let games = snapshots.values.filter { now.timeIntervalSince($0.fetchedAt) < 120 }
+            .flatMap(\.games).filter { $0.isLive && preferences.includes($0) }.sorted(by: precedes)
+        if liveGames != games { liveGames = games }
+        let known = Dictionary(snapshots.values.flatMap(\.games).map { ($0.id, $0) },
+                               uniquingKeysWith: { first, _ in first })
+        let upcoming = preferences.individualGames.compactMap { id, followed -> SportsGame? in
+            let game = known[id] ?? followed.fixture
+            return game.state == "pre" && game.startsAt.timeIntervalSince(now) > -6 * 3_600 ? game : nil
+        }.sorted { ($0.startsAt, $0.id) < ($1.startsAt, $1.id) }
+        if upcomingIndividualGames != upcoming { upcomingIndividualGames = upcoming }
+        // Retain a just-finished game's description while it remains in the feed.
+        let retained = Set(snapshots.values.flatMap(\.games).filter(preferences.includes).map(\.id))
+        let expired = requestedScores.keys.filter { !retained.contains($0) && moment?.game.id != $0 }
+        for id in expired {
+            playRequests.removeValue(forKey: id)?.cancel()
+            requestedScores.removeValue(forKey: id)
+            latestPlays.removeValue(forKey: id)
+        }
+    }
+
+    private func precedes(_ lhs: SportsGame, _ rhs: SportsGame) -> Bool {
+        let leftGame = preferences.isFollowingIndividually(lhs)
+        let rightGame = preferences.isFollowingIndividually(rhs)
+        if leftGame != rightGame { return leftGame }
+        let leftTeam = preferences.followsTeam(in: lhs)
+        let rightTeam = preferences.followsTeam(in: rhs)
+        if leftTeam != rightTeam { return leftTeam }
+        if lhs.startsAt != rhs.startsAt { return lhs.startsAt < rhs.startsAt }
+        return lhs.id < rhs.id
+    }
+
+    private func show(_ newMoment: ScoreMoment) {
+        celebration?.cancel()
+        moment = newMoment
+        celebration = Task {
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled { clearMoment() }
+        }
+    }
+
+    private func requestPlay(for game: SportsGame, previous: SportsGame?) {
+        let id = game.id
+        guard (game.home.score ?? 0) + (game.away.score ?? 0) > 0,
+              requestedScores[id] != game.score else { return }
+        playRequests[id]?.cancel()
+        requestedScores[id] = game.score
+        let feed = self.feed
+        playRequests[id] = Task { [weak self] in
+            for retry in 0..<3 {
+                if retry > 0 { try? await Task.sleep(for: .seconds(retry)) }
+                guard !Task.isCancelled else { return }
+                if let play = try? await feed.scoringPlay(for: game, previous: previous),
+                   !Task.isCancelled, let self, self.requestedScores[id] == game.score {
+                    self.latestPlays[id] = play
+                    if self.moment?.game.id == id && self.moment?.game.score == game.score {
+                        self.moment = ScoreMoment(game: game, play: play)
+                    }
+                    self.playRequests.removeValue(forKey: id)
+                    return
+                }
+            }
+            if !Task.isCancelled { self?.playRequests.removeValue(forKey: id) }
+        }
+    }
+
+    private func clearMoment() {
+        celebration?.cancel()
+        moment = nil
+    }
+
+    private static func sampleGame(scored: Bool) -> SportsGame {
+        SportsGame(
+            eventID: "replay", league: League.catalog[0], startsAt: .now,
+            state: "in", clock: scored ? "78′" : "77′",
+            home: .init(team: .init(id: "359", displayName: "Arsenal", abbreviation: "ARS",
+                                    logo: URL(string: "https://a.espncdn.com/i/teamlogos/soccer/500/359.png")),
+                        score: scored ? 2 : 1),
+            away: .init(team: .init(id: "363", displayName: "Chelsea", abbreviation: "CHE",
+                                    logo: URL(string: "https://a.espncdn.com/i/teamlogos/soccer/500/363.png")),
+                        score: 1),
+            scoringPlays: [
+                .init(teamID: "359", player: nil, clock: "35′", seconds: 2_100)
+            ] + (scored ? [.init(teamID: "359", player: "Bukayo Saka", clock: "78′", seconds: 4_680,
+                                 kind: "Left-footed shot")] : [])
+        )
+    }
+}

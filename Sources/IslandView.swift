@@ -1,0 +1,512 @@
+import SwiftUI
+
+@MainActor
+final class IslandPresentation: ObservableObject {
+    enum Mode {
+        case compact, alert, dashboard
+    }
+
+    static let visibilityKey = "island.visible"
+    @Published var isVisible = UserDefaults.standard.object(forKey: visibilityKey) as? Bool ?? true
+    @Published var mode: Mode = .compact
+    @Published var pointerInside = false
+    @Published var powerOptionsOpen = false
+    @Published var width: CGFloat = 390
+    @Published var leadingWing: CGFloat = 106
+    @Published var trailingWing: CGFloat = 122
+    @Published var cameraWidth: CGFloat = 185
+    @Published var barHeight: CGFloat = 32
+    @Published var scoreEdgeInset: CGFloat = 16
+    @Published var sportsHeight: CGFloat = 0
+    @Published var contentHeight: CGFloat = 0
+
+    static let rowSpacing: CGFloat = 0
+    static let sectionSpacing: CGFloat = 10
+    static let musicHeight: CGFloat = 108
+    static let controlsHeight: CGFloat = 32
+    static let bottomPadding: CGFloat = 10
+    static let alertHeight: CGFloat = 147
+
+    static func scoreHeight(hasPlay: Bool) -> CGFloat { hasPlay ? 100 : 60 }
+}
+
+struct IslandView: View {
+    @ObservedObject var spotify: Spotify
+    @ObservedObject var sports: LiveSports
+    @ObservedObject var presentation: IslandPresentation
+    let openSettings: () -> Void
+    let togglePowerOptions: () -> Void
+    let hideIsland: () -> Void
+    let quit: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var idle: Bool { spotify.track == nil && sports.displayedGame == nil }
+    private var compactMode: Bool { presentation.mode == .compact }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if presentation.mode == .dashboard {
+                Color.clear.frame(height: presentation.barHeight).accessibilityHidden(true)
+            } else {
+                compactBar
+            }
+            if idle && compactMode {
+                Capsule().fill(.white.opacity(0.24))
+                    .frame(width: 18, height: 2)
+                    .frame(height: 5)
+                    .accessibilityHidden(true)
+            }
+            Group {
+                switch presentation.mode {
+                case .compact:
+                    EmptyView()
+                case .alert:
+                    if let game = sports.moment?.game {
+                        scoreAlert(game)
+                            .transition(.opacity.combined(with: .offset(y: -5)))
+                    }
+                case .dashboard:
+                    VStack(spacing: IslandPresentation.sectionSpacing) {
+                        if let track = spotify.track { player(track) }
+                        if !sports.expandedGames.isEmpty { scoreStack }
+                        controls
+                    }
+                    .transition(.opacity.combined(with: .offset(y: -5)))
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, IslandPresentation.bottomPadding)
+            .frame(height: compactMode ? 0 : presentation.contentHeight, alignment: .top)
+            .clipped()
+            .accessibilityHidden(compactMode)
+            .allowsHitTesting(!compactMode)
+        }
+        .background {
+            NotchGlass(
+                shape: NotchShell(shoulder: compactMode ? 9 : 13, radius: compactMode ? 13 : 25),
+                isCompact: compactMode
+            )
+        }
+        .frame(width: presentation.width)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .foregroundStyle(IslandStyle.text)
+        .environment(\.colorScheme, .dark)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.27, extraBounce: 0), value: presentation.mode)
+    }
+
+    private var compactBar: some View {
+        HStack(spacing: 0) {
+            Group {
+                if let track = spotify.track {
+                    HStack(spacing: 4) {
+                        Button(action: spotify.open) {
+                            HStack(spacing: 5) {
+                                cover(20)
+                                TimelineView(.animation(minimumInterval: 0.25, paused: !track.playing)) { _ in
+                                    progress(track, height: 2)
+                                }
+                                .frame(width: 15)
+                            }
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Open Spotify, \(track.title)")
+                        .help("Open Spotify")
+
+                        Button { spotify.send(.toggle) } label: {
+                            Image(systemName: track.playing ? "pause.fill" : "play.fill")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 26, height: 27)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(IslandIconButtonStyle())
+                        .accessibilityLabel(track.playing ? "Pause Spotify" : "Play Spotify")
+                    }
+                    .padding(.leading, 10)
+                }
+            }
+            .frame(width: presentation.leadingWing)
+
+            Color.clear.frame(width: presentation.cameraWidth)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
+            Group {
+                if let game = sports.displayedGame {
+                    ViewThatFits(in: .horizontal) {
+                        scoreStrip(game, crestSize: 20, scoreSize: 15)
+                        scoreStrip(game, crestSize: 18, scoreSize: 14)
+                        scoreStrip(game, crestSize: 16, scoreSize: 13)
+                    }
+                    .padding(.trailing, presentation.scoreEdgeInset)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(game.matchup), \(game.score)")
+                }
+            }
+            .frame(width: presentation.trailingWing)
+        }
+        .frame(height: presentation.barHeight)
+    }
+
+    private func scoreStrip(_ game: SportsGame, crestSize: CGFloat, scoreSize: CGFloat) -> some View {
+        HStack(spacing: 5) {
+            TeamMark(team: game.home.team, size: crestSize)
+            Text(game.score)
+                .font(.system(size: scoreSize, weight: .semibold))
+                .tracking(-0.4)
+                .monospacedDigit()
+                .foregroundStyle(sports.moment == nil ? IslandStyle.text : IslandStyle.signal)
+                .contentTransition(.numericText())
+                .fixedSize()
+            TeamMark(team: game.away.team, size: crestSize)
+        }
+    }
+
+    private var scoreStack: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(spacing: IslandPresentation.rowSpacing) {
+                    ForEach(sports.expandedGames) { game in
+                        gameRow(game).id(game.id)
+                    }
+                }
+                .padding(.horizontal, 12)
+            }
+            .scrollIndicators(.automatic)
+            .frame(height: presentation.sportsHeight)
+            .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 15))
+            .onChange(of: sports.moment?.game.id, initial: true) { _, id in
+                if let id { reader.scrollTo(id, anchor: .top) }
+            }
+        }
+    }
+
+    private func gameRow(_ game: SportsGame) -> some View {
+        let play = sports.play(for: game)
+        let isReplay = sports.replayGame?.id == game.id
+        return VStack(alignment: .leading, spacing: 6) {
+            Rectangle().fill(IslandStyle.rule).frame(height: 1)
+                .opacity(sports.expandedGames.first?.id == game.id ? 0 : 1)
+            HStack(spacing: 8) {
+                teamsAndClock(game)
+                Spacer(minLength: 4)
+                score(game, size: 25)
+                if game.isLive && !isReplay {
+                    Button { sports.stopFollowing(game) } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(IslandStyle.faint)
+                            .frame(width: 21, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(IslandIconButtonStyle())
+                    .accessibilityLabel("Stop following \(game.matchup)")
+                    .help("Stop following this game")
+                }
+            }
+            if let play {
+                HStack(alignment: .top, spacing: 9) {
+                    Circle()
+                        .fill(IslandStyle.signal)
+                        .frame(width: 4, height: 4)
+                        .padding(.top, 5)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(play.player)
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                        Text(play.description)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(IslandStyle.muted)
+                            .lineLimit(2)
+                    }
+                }
+                .padding(.leading, 1)
+            }
+        }
+        .padding(.horizontal, 1)
+        .padding(.bottom, 7)
+        .frame(height: IslandPresentation.scoreHeight(hasPlay: play != nil), alignment: .top)
+    }
+
+    private func scoreAlert(_ game: SportsGame) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 4) {
+                alertTeam(game.home.team)
+                Spacer(minLength: 2)
+                VStack(spacing: 2) {
+                    score(game, size: 38, accent: true)
+                    Text(sports.replayGame?.id == game.id ? "Replay" : game.league.name)
+                        .font(IslandStyle.measure)
+                        .foregroundStyle(IslandStyle.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 2)
+                alertTeam(game.away.team)
+            }
+            if let play = sports.play(for: game) {
+                HStack(alignment: .top, spacing: 9) {
+                    Capsule().fill(IslandStyle.signal)
+                        .frame(width: 2, height: 27)
+                        .padding(.top, 3)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(play.player)
+                            .font(.system(size: 16, weight: .semibold))
+                            .tracking(-0.35)
+                            .lineLimit(1)
+                        Text(sports.replayGame?.id == game.id
+                             ? play.description.replacingOccurrences(of: " · Replay", with: "") : play.description)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(IslandStyle.muted)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 10))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: IslandPresentation.alertHeight, alignment: .top)
+        .background { GlassSurface(radius: 17, tint: IslandStyle.signal, luminous: true) }
+    }
+
+    private func alertTeam(_ team: SportsTeam) -> some View {
+        VStack(spacing: 4) {
+            TeamMark(team: team, size: 29)
+                .frame(width: 40, height: 40)
+                .background { GlassSurface(radius: 20) }
+            Text(team.scoreName)
+                .font(.system(size: 10, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+        }
+        .frame(width: 75)
+    }
+
+    private func teamsAndClock(_ game: SportsGame, accent: Bool = false) -> some View {
+        HStack(spacing: 9) {
+            HStack(spacing: 2) {
+                TeamMark(team: game.home.team, size: 21)
+                TeamMark(team: game.away.team, size: 21)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(game.home.team.scoreName)  /  \(game.away.team.scoreName)")
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .accessibilityLabel(game.matchup)
+                let league = sports.replayGame?.id == game.id ? "Replay" :
+                    (sports.unavailableLeagues.contains(game.league.id) ? "Feed delayed" : game.league.name)
+                Text((accent ? [league] : [league, game.clock]).filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(accent ? IslandStyle.signal : IslandStyle.muted)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private func score(_ game: SportsGame, size: CGFloat, accent: Bool = false) -> some View {
+        Text(game.score)
+            .font(.system(size: size, weight: .semibold))
+            .fontWidth(.condensed)
+            .tracking(-0.045 * size)
+            .monospacedDigit()
+            .contentTransition(.numericText())
+            .foregroundStyle(accent ? IslandStyle.signal : IslandStyle.text)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func player(_ track: Track) -> some View {
+        HStack(spacing: 17) {
+            Button(action: spotify.open) { cover(91) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open Spotify, \(track.title)")
+                .help("Open Spotify")
+
+            VStack(alignment: .leading, spacing: 7) {
+                Button(action: spotify.open) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(track.title)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(track.artist)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(IslandStyle.muted)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Open Spotify")
+
+                TimelineView(.animation(minimumInterval: 0.25, paused: !track.playing)) { _ in
+                    VStack(spacing: 4) {
+                        progress(track, height: 2.5)
+                        HStack {
+                            Text(timestamp(track.elapsed))
+                            Spacer()
+                            Text(timestamp(track.duration))
+                        }
+                        .font(.system(size: 9, weight: .medium, design: .monospaced))
+                        .foregroundStyle(IslandStyle.muted)
+                    }
+                }
+
+                HStack(spacing: 13) {
+                    playbackButton(.previous, icon: "backward.fill", label: "Previous track")
+                    playbackButton(.toggle, icon: track.playing ? "pause.fill" : "play.fill",
+                                   label: track.playing ? "Pause" : "Play")
+                    playbackButton(.next, icon: "forward.fill", label: "Next track")
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: IslandPresentation.musicHeight)
+        .background(alignment: .leading) {
+            if let artwork = spotify.artwork {
+                Image(nsImage: artwork)
+                    .resizable().scaledToFill()
+                    .frame(width: 146, height: IslandPresentation.musicHeight)
+                    .clipped().blur(radius: 32).opacity(0.13)
+                    .mask { LinearGradient(colors: [.white, .clear], startPoint: .leading, endPoint: .trailing) }
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func cover(_ size: CGFloat) -> some View {
+        Group {
+            if let artwork = spotify.artwork {
+                Image(nsImage: artwork).resizable().scaledToFill()
+            } else {
+                ZStack {
+                    IslandStyle.surface
+                    Image(systemName: "music.note")
+                        .font(.system(size: size * 0.35, weight: .medium))
+                        .foregroundStyle(IslandStyle.signal)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size > 18 ? 9 : 4))
+        .accessibilityHidden(true)
+    }
+
+    private func playbackButton(_ command: PlaybackCommand, icon: String, label: String) -> some View {
+        let primary = command == .toggle
+        return Button { spotify.send(command) } label: {
+            Image(systemName: icon)
+                .font(.system(size: primary ? 14 : 11, weight: .semibold))
+                .foregroundStyle(primary ? .black : .white)
+                .frame(width: primary ? 31 : 25, height: 29)
+                .background {
+                    if primary { Circle().fill(.white).frame(width: 29, height: 29) }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(IslandIconButtonStyle())
+        .accessibilityLabel(label)
+        .help(label)
+    }
+
+    private var controls: some View {
+        HStack(spacing: 4) {
+            if !sports.liveGames.isEmpty {
+                Circle().fill(IslandStyle.signal).frame(width: 5, height: 5)
+                    .padding(.trailing, 3)
+                Text("\(sports.liveGames.count) live")
+                    .font(IslandStyle.measure)
+                    .foregroundStyle(IslandStyle.muted)
+            }
+            Spacer()
+            if presentation.powerOptionsOpen {
+                compactAction("Hide Island", icon: "eye.slash", action: hideIsland)
+                compactAction("Quit Match Island", icon: "power", action: quit)
+            } else {
+                quietIcon("gearshape", label: "Settings", action: openSettings)
+            }
+            quietIcon(presentation.powerOptionsOpen ? "xmark" : "power",
+                      label: presentation.powerOptionsOpen ? "Close power options" : "Power options",
+                      action: togglePowerOptions)
+        }
+        .frame(height: IslandPresentation.controlsHeight)
+    }
+
+    private func compactAction(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Label(title, systemImage: icon).padding(.horizontal, 7).frame(height: 27) }
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(IslandStyle.muted)
+            .buttonStyle(IslandIconButtonStyle())
+    }
+
+    private func quietIcon(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(IslandStyle.muted)
+                .frame(width: 30, height: 29)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(IslandIconButtonStyle())
+        .accessibilityLabel(label)
+        .help(label)
+    }
+
+    private func progress(_ track: Track, height: CGFloat) -> some View {
+        GeometryReader { geometry in
+            let fraction = track.duration > 0 ? track.elapsed / track.duration : 0
+            Capsule().fill(.white.opacity(0.17))
+                .overlay(alignment: .leading) {
+                    Capsule().fill(track.playing ? IslandStyle.signal : IslandStyle.muted)
+                        .frame(width: geometry.size.width * fraction)
+                }
+        }
+        .frame(height: height)
+        .accessibilityHidden(true)
+    }
+
+    private func timestamp(_ seconds: TimeInterval) -> String {
+        let seconds = Int(max(0, seconds))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
+struct NotchShell: Shape, Equatable {
+    var shoulder: CGFloat
+    var radius: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { .init(shoulder, radius) }
+        set { shoulder = newValue.first; radius = newValue.second }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        let inset = min(shoulder, w / 4)
+        let r = min(radius, (w - 2 * inset) / 2, max(0, h - inset))
+        return Path { path in
+            path.move(to: .zero)
+            path.addLine(to: CGPoint(x: w, y: 0))
+            path.addQuadCurve(to: CGPoint(x: w - inset, y: inset), control: CGPoint(x: w - inset, y: 0))
+            path.addLine(to: CGPoint(x: w - inset, y: h - r))
+            path.addQuadCurve(to: CGPoint(x: w - inset - r, y: h), control: CGPoint(x: w - inset, y: h))
+            path.addLine(to: CGPoint(x: inset + r, y: h))
+            path.addQuadCurve(to: CGPoint(x: inset, y: h - r), control: CGPoint(x: inset, y: h))
+            path.addLine(to: CGPoint(x: inset, y: inset))
+            path.addQuadCurve(to: .zero, control: CGPoint(x: inset, y: 0))
+            path.closeSubpath()
+        }
+    }
+}
