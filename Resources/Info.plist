@@ -13,6 +13,8 @@
     <key>LSUIElement</key><true/>
     <key>NSAppleEventsUsageDescription</key>
     <string>Match Island reads the current track and controls playback in Spotify.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Match Island reads your Calendar events to show upcoming meetings and their join links.</string>
     <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>

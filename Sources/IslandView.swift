@@ -3,7 +3,7 @@ import SwiftUI
 @MainActor
 final class IslandPresentation: ObservableObject {
     enum Mode {
-        case compact, alert, dashboard
+        case compact, alert, timerAlert, dashboard
     }
 
     struct Layout: Equatable {
@@ -29,14 +29,22 @@ final class IslandPresentation: ObservableObject {
             CGRect(x: frame.minX + musicControlsCenter - IslandPresentation.musicControlsWidth / 2,
                    y: barFrame.minY, width: IslandPresentation.musicControlsWidth, height: barHeight)
         }
+
+        var timerControlFrame: CGRect {
+            CGRect(x: frame.maxX - scoreEdgeInset - IslandPresentation.badgeWidth,
+                   y: barFrame.minY, width: IslandPresentation.badgeWidth, height: barHeight)
+        }
     }
 
     static let visibilityKey = "island.visible"
     static let transitionDuration = 0.23
     nonisolated static let musicControlsWidth: CGFloat = 78
     nonisolated static let musicWingWidth: CGFloat = 108
+    nonisolated static let badgeWidth: CGFloat = 62
     @Published var isVisible = UserDefaults.standard.object(forKey: visibilityKey) as? Bool ?? true
     @Published var powerOptionsOpen = false
+    @Published var timerSetupOpen = false
+    @Published var settingsSection: IslandSettings.Section = .general
     @Published var layout: Layout
     @Published var canvasFrame: CGRect
     private(set) var animation: Animation?
@@ -59,6 +67,8 @@ final class IslandPresentation: ObservableObject {
     static let controlsHeight: CGFloat = 32
     static let bottomPadding: CGFloat = 10
     static let alertHeight: CGFloat = 147
+    static let activityHeight: CGFloat = 49
+    static let timerSetupHeight: CGFloat = 78
 
     static func scoreHeight(hasPlay: Bool) -> CGFloat { hasPlay ? 100 : 60 }
 }
@@ -66,13 +76,20 @@ final class IslandPresentation: ObservableObject {
 struct IslandView: View {
     @ObservedObject var spotify: Spotify
     @ObservedObject var sports: LiveSports
+    @ObservedObject var calendar: MeetingCalendar
+    @ObservedObject var timers: IslandTimers
     @ObservedObject var presentation: IslandPresentation
     let openSettings: () -> Void
+    let openSports: () -> Void
+    let setDashboardExpanded: (Bool) -> Void
+    let setTimerSetup: (Bool) -> Void
     let togglePowerOptions: () -> Void
     let hideIsland: () -> Void
     let quit: () -> Void
 
-    private var idle: Bool { spotify.track == nil && sports.displayedGame == nil }
+    private var idle: Bool {
+        spotify.track == nil && sports.displayedGame == nil && calendar.meeting == nil && timers.session == nil
+    }
     private var layout: IslandPresentation.Layout { presentation.layout }
     private var compactMode: Bool { layout.mode == .compact }
 
@@ -98,9 +115,23 @@ struct IslandView: View {
                         scoreAlert(game)
                             .transition(.opacity.combined(with: .offset(y: -5)))
                     }
+                case .timerAlert:
+                    if let session = timers.session {
+                        timerRow(session)
+                            .transition(.opacity.combined(with: .offset(y: -5)))
+                    }
                 case .dashboard:
                     VStack(spacing: IslandPresentation.sectionSpacing) {
                         if let track = spotify.track { player(track) }
+                        if let meeting = calendar.meeting { MeetingRow(meeting: meeting) }
+                        if presentation.timerSetupOpen {
+                            TimerSetup { kind, minutes in
+                                timers.start(kind, minutes: minutes)
+                                setTimerSetup(false)
+                            }
+                        } else if let session = timers.session {
+                            timerRow(session)
+                        }
                         if !sports.expandedGames.isEmpty { scoreStack }
                         controls
                     }
@@ -128,6 +159,11 @@ struct IslandView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .foregroundStyle(IslandStyle.text)
         .environment(\.colorScheme, .dark)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Match Island")
+        .accessibilityAction(named: Text(layout.mode == .dashboard ? "Collapse dashboard" : "Expand dashboard")) {
+            setDashboardExpanded(layout.mode != .dashboard)
+        }
     }
 
     private var compactBar: some View {
@@ -170,22 +206,60 @@ struct IslandView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
-            Group {
+            HStack(spacing: 0) {
                 if let game = sports.displayedGame {
                     ViewThatFits(in: .horizontal) {
                         scoreStrip(game, crestSize: 20, scoreSize: 15)
                         scoreStrip(game, crestSize: 18, scoreSize: 14)
                         scoreStrip(game, crestSize: 16, scoreSize: 13)
                     }
-                    .padding(.trailing, layout.scoreEdgeInset)
                     .frame(maxWidth: .infinity)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(game.matchup), \(game.score)")
                 }
+                if let meeting = calendar.meeting {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        compactBadge("calendar", meeting.countdown(at: context.date))
+                            .accessibilityLabel("\(meeting.title), \(meeting.countdown(at: context.date))")
+                    }
+                    .frame(width: IslandPresentation.badgeWidth)
+                }
+                if let session = timers.session {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        if session.finished {
+                            compactBadge("checkmark.circle", "Done")
+                                .accessibilityLabel("\(session.kind.rawValue) complete")
+                        } else {
+                            Button(action: timers.togglePause) {
+                                compactBadge(session.paused ? "pause.fill" : session.kind.icon,
+                                             session.countdown(at: context.date))
+                                    .frame(maxWidth: .infinity, minHeight: 24)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(IslandIconButtonStyle())
+                            .accessibilityLabel(session.paused ? "Resume \(session.kind.rawValue)" : "Pause \(session.kind.rawValue)")
+                            .accessibilityValue(session.countdown(at: context.date))
+                        }
+                    }
+                    .frame(width: IslandPresentation.badgeWidth)
+                }
             }
+            .padding(.trailing, layout.trailingWing > 12 ? layout.scoreEdgeInset : 0)
             .frame(width: layout.trailingWing)
         }
         .frame(height: layout.barHeight)
+    }
+
+    private func compactBadge(_ icon: String, _ text: String) -> some View {
+        Label(text, systemImage: icon)
+            .font(.system(size: 11, weight: .semibold))
+            .monospacedDigit()
+            .foregroundStyle(IslandStyle.signal)
+    }
+
+    private func timerRow(_ session: TimerSession) -> some View {
+        TimerRow(session: session, pause: timers.togglePause,
+                 extend: { timers.start(session.kind, minutes: 5) }, dismiss: timers.dismiss)
     }
 
     private func scoreStrip(_ game: SportsGame, crestSize: CGFloat, scoreSize: CGFloat) -> some View {
@@ -386,18 +460,10 @@ struct IslandView: View {
                 .buttonStyle(.plain)
                 .help("Open Spotify")
 
-                TimelineView(.animation(minimumInterval: 0.25, paused: !track.playing)) { _ in
-                    VStack(spacing: 4) {
-                        progress(track, height: 2.5)
-                        HStack {
-                            Text(timestamp(track.elapsed))
-                            Spacer()
-                            Text(timestamp(track.duration))
-                        }
-                        .font(.system(size: 9, weight: .medium, design: .monospaced))
-                        .foregroundStyle(IslandStyle.muted)
-                    }
+                SpotifyTimeline(track: track) { position in
+                    spotify.seek(to: position, trackID: track.id)
                 }
+                .id(track.id)
 
                 HStack(spacing: 13) {
                     playbackButton(.previous, icon: "backward.fill", label: "Previous track")
@@ -471,7 +537,14 @@ struct IslandView: View {
                 compactAction("Hide Island", icon: "eye.slash", action: hideIsland)
                 compactAction("Quit Match Island", icon: "power", action: quit)
             } else {
-                quietIcon("gearshape", label: "Settings", action: openSettings)
+                if timers.session == nil {
+                    quietIcon(presentation.timerSetupOpen ? "xmark" : "timer",
+                              label: presentation.timerSetupOpen ? "Close timer setup" : "Start a timer") {
+                        setTimerSetup(!presentation.timerSetupOpen)
+                    }
+                }
+                quietIcon("sportscourt", label: "Sports", action: openSports)
+                quietIcon("gearshape", label: "General Settings", action: openSettings)
             }
             quietIcon(presentation.powerOptionsOpen ? "xmark" : "power",
                       label: presentation.powerOptionsOpen ? "Close power options" : "Power options",
@@ -511,6 +584,82 @@ struct IslandView: View {
         }
         .frame(height: height)
         .accessibilityHidden(true)
+    }
+}
+
+private struct SpotifyTimeline: View {
+    let track: Track
+    let seek: (TimeInterval) -> Void
+    @GestureState private var isDragging = false
+    @State private var dragPosition: TimeInterval?
+    @State private var hovering = false
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.25, paused: !track.playing || dragPosition != nil)) { _ in
+            let elapsed = dragPosition ?? track.elapsed
+            VStack(spacing: 1) {
+                GeometryReader { geometry in
+                    let inset: CGFloat = 4
+                    let width = max(1, geometry.size.width - inset * 2)
+                    let fill = track.duration > 0 ? width * elapsed / track.duration : 0
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.17))
+                            .frame(width: width, height: 2.5)
+                        Capsule().fill(track.playing || dragPosition != nil ? IslandStyle.signal : IslandStyle.muted)
+                            .frame(width: fill, height: 2.5)
+                        if hovering || dragPosition != nil {
+                            Circle().fill(.white)
+                                .frame(width: 8, height: 8)
+                                .offset(x: fill - inset)
+                        }
+                    }
+                    .padding(.horizontal, inset)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onHover { hovering = $0 && track.duration > 0 }
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .updating($isDragging) { _, dragging, _ in
+                                dragging = true
+                            }
+                            .onChanged { value in
+                                dragPosition = seekPosition(at: value.location.x - inset, width: width)
+                            }
+                            .onEnded { value in
+                                seek(seekPosition(at: value.location.x - inset, width: width))
+                                dragPosition = nil
+                            },
+                        including: track.duration > 0 ? .all : .none
+                    )
+                }
+                .frame(height: 16)
+
+                HStack {
+                    Text(timestamp(elapsed))
+                    Spacer()
+                    Text(timestamp(track.duration))
+                }
+                .font(.system(size: 9, weight: .medium, design: .monospaced))
+                .foregroundStyle(IslandStyle.muted)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Spotify playback position")
+            .accessibilityValue("\(timestamp(elapsed)) of \(timestamp(track.duration))")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: seek(elapsed + 10)
+                case .decrement: seek(elapsed - 10)
+                @unknown default: break
+                }
+            }
+        }
+        .onChange(of: isDragging) { _, dragging in
+            if !dragging { dragPosition = nil }
+        }
+    }
+
+    private func seekPosition(at x: CGFloat, width: CGFloat) -> TimeInterval {
+        min(max(x / width, 0), 1) * track.duration
     }
 
     private func timestamp(_ seconds: TimeInterval) -> String {

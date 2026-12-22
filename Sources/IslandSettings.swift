@@ -3,12 +3,12 @@ import SwiftUI
 
 struct IslandSettings: View {
     @ObservedObject var sports: LiveSports
+    @ObservedObject var calendar: MeetingCalendar
     @ObservedObject var presentation: IslandPresentation
     let setVisibility: (Bool) -> Void
     let quit: () -> Void
     @State private var loginStatus = SMAppService.mainApp.status
     @State private var loginError: String?
-    @State private var selection: Section = .games
     @State private var league = League.catalog[0]
     @State private var browsedLeague: League?
     @State private var leaguePage: LeaguePage = .games
@@ -24,7 +24,7 @@ struct IslandSettings: View {
         case games = "Games", teams = "Teams"
     }
 
-    private enum Section: String, CaseIterable, Identifiable {
+    enum Section: String, CaseIterable, Identifiable {
         case general = "General", games = "Games", teams = "Teams", leagues = "Leagues", sports = "Sports", alerts = "Score Alerts"
         var id: String { rawValue }
         var icon: String {
@@ -38,6 +38,8 @@ struct IslandSettings: View {
             }
         }
     }
+
+    private var selection: Section { presentation.settingsSection }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -65,6 +67,7 @@ struct IslandSettings: View {
         .foregroundStyle(IslandStyle.text)
         .tint(IslandStyle.signal)
         .preferredColorScheme(.dark)
+        .onChange(of: selection) { _, _ in search = "" }
         .sheet(item: $teamSchedule) { team in
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
@@ -114,7 +117,7 @@ struct IslandSettings: View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(spacing: 0) {
                 settingLine("Show Island", icon: "rectangle.topthird.inset.filled",
-                            detail: "Show playback and live games at the camera notch.") {
+                            detail: "Show activities at the camera notch.") {
                     Toggle("Show island", isOn: Binding(
                         get: { presentation.isVisible }, set: setVisibility
                     ))
@@ -144,6 +147,19 @@ struct IslandSettings: View {
                 if let loginError {
                     Text(loginError).foregroundStyle(IslandStyle.muted).padding(12)
                 }
+                Rectangle().fill(IslandStyle.rule).frame(height: 1)
+                settingLine("Upcoming Meetings", icon: "calendar",
+                            detail: "Show meetings \(MeetingCalendar.leadMinutes) minutes before they start.") {
+                    if calendar.hasAccess {
+                        Toggle("Upcoming Meetings", isOn: Binding(get: { calendar.enabled }, set: calendar.setEnabled))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                    } else {
+                        Button(calendar.needsSystemSettings ? "Calendar Access…" : "Connect Calendar", action: calendar.connect)
+                            .buttonStyle(UtilityButtonStyle())
+                            .disabled(calendar.requestingAccess)
+                    }
+                }
             }
             .background { GlassSurface(radius: 17) }
 
@@ -168,6 +184,7 @@ struct IslandSettings: View {
         .onAppear { loginStatus = SMAppService.mainApp.status }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             loginStatus = SMAppService.mainApp.status
+            calendar.refresh()
         }
     }
 
@@ -246,8 +263,7 @@ struct IslandSettings: View {
         let selected = selection == section
         return Button {
             if selection == section && section == .leagues { browsedLeague = nil }
-            if selection != section { search = "" }
-            selection = section
+            presentation.settingsSection = section
         } label: {
             HStack(spacing: 9) {
                 Image(systemName: section.icon)
@@ -424,7 +440,7 @@ struct IslandSettings: View {
                     Text("No games on the island").font(.system(size: 18, weight: .semibold)).tracking(-0.4)
                     Text("Browse a league to follow a matchup.")
                         .font(.system(size: 12)).foregroundStyle(IslandStyle.muted)
-                    Button("Browse Leagues") { selection = .leagues; browsedLeague = nil }
+                    Button("Browse Leagues") { presentation.settingsSection = .leagues; browsedLeague = nil }
                         .buttonStyle(UtilityButtonStyle(prominent: true))
                 }
                 .padding(22)

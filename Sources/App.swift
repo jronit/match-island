@@ -20,6 +20,8 @@ final class IslandHost: NSHostingView<IslandView> {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let spotify = Spotify()
     private let sports = LiveSports()
+    private let calendar = MeetingCalendar()
+    private let timers = IslandTimers()
     private let presentation = IslandPresentation()
     private var panel: IslandPanel?
     private var statusItem: NSStatusItem?
@@ -32,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pointerChangedAt: TimeInterval = 0
     private var pointerWantsDashboard = false
     private var dashboardOpen = false
+    private var dashboardOpenedByAccessibility = false
+    private var previousDashboardFrame: CGRect?
     private var resizeTask: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -66,6 +70,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] in self?.syncPanel() }
             .store(in: &subscriptions)
 
+        calendar.$meeting
+            .combineLatest(timers.$session, timers.$completionVisible)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncPanel() }
+            .store(in: &subscriptions)
+
+        calendar.start(preview: arguments.contains("--preview-meeting"))
         spotify.start(preview: isPreview)
         sports.refreshNow()
         if arguments.contains("--settings") || (!startsQuietly && !isPreview) { showSettings() }
@@ -98,6 +109,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         let settings = menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
         settings.target = self
+        let scores = menu.addItem(withTitle: "Sports…", action: #selector(showSports), keyEquivalent: "")
+        scores.target = self
         visibilityItem.target = self
         menu.addItem(visibilityItem)
         let replay = menu.addItem(withTitle: "Replay Arsenal Goal", action: #selector(replayGoal), keyEquivalent: "r")
@@ -129,7 +142,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func replayGoal() { sports.replayGoal() }
 
-    @objc private func showSettings() {
+    @objc private func showSettings() { openSettingsWindow(section: .general) }
+    @objc private func showSports() { openSettingsWindow(section: .games) }
+
+    private func openSettingsWindow(section: IslandSettings.Section) {
+        presentation.settingsSection = section
+        if dashboardOpenedByAccessibility { setDashboardExpanded(false) }
         if settingsWindow == nil {
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 814, height: 560),
@@ -144,7 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.backgroundColor = .clear
             window.appearance = NSAppearance(named: .darkAqua)
             window.contentView = NSHostingView(rootView: IslandSettings(
-                sports: sports, presentation: presentation,
+                sports: sports, calendar: calendar, presentation: presentation,
                 setVisibility: { [weak self] visible in self?.setVisibility(visible) },
                 quit: { NSApp.terminate(nil) }
             ))
@@ -186,8 +204,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.animationBehavior = .none
 
         let host = IslandHost(rootView: IslandView(
-            spotify: spotify, sports: sports, presentation: presentation,
+            spotify: spotify, sports: sports, calendar: calendar, timers: timers, presentation: presentation,
             openSettings: { [weak self] in self?.showSettings() },
+            openSports: { [weak self] in self?.showSports() },
+            setDashboardExpanded: { [weak self] expanded in self?.setDashboardExpanded(expanded) },
+            setTimerSetup: { [weak self] open in
+                self?.presentation.timerSetupOpen = open
+                self?.syncPanel()
+            },
             togglePowerOptions: { [weak self] in
                 self?.presentation.powerOptionsOpen.toggle()
                 self?.syncPanel()
@@ -207,6 +231,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pointerTimer = timer
     }
 
+    private func setDashboardExpanded(_ expanded: Bool) {
+        dashboardOpenedByAccessibility = expanded
+        dashboardOpen = expanded
+        if !expanded { closeDashboardOptions() }
+        syncPanel()
+    }
+
+    private func closeDashboardOptions() {
+        presentation.powerOptionsOpen = false
+        presentation.timerSetupOpen = false
+        previousDashboardFrame = nil
+    }
+
     private func updatePointer() {
         guard let panel, panel.isVisible else { return }
         let layout = presentation.layout
@@ -215,34 +252,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let triggerArea = layout.mode == .compact ? layout.frame : layout.barFrame
         let overMusic = !dashboard && spotify.track != nil &&
             layout.musicControlsFrame.insetBy(dx: -5, dy: 0).contains(pointer)
+        let overTimer = !dashboard && timers.session?.finished == false && layout.timerControlFrame.contains(pointer)
 
         // Use the visible layout, not the temporary window bounds used during animation.
         // Give the open island a little slack so incidental edge crossings don't close it.
+        let insideDashboard = dashboard && layout.frame.insetBy(dx: -5, dy: -5).contains(pointer)
+        if insideDashboard || previousDashboardFrame?.contains(pointer) == false {
+            previousDashboardFrame = nil
+        }
         let wantsDashboard = dashboard
-            ? layout.frame.insetBy(dx: -5, dy: -5).contains(pointer)
-            : triggerArea.contains(pointer) && !overMusic
+            ? insideDashboard || previousDashboardFrame != nil
+            : triggerArea.contains(pointer) && !overMusic && !overTimer
         let now = ProcessInfo.processInfo.systemUptime
         if pointerWantsDashboard != wantsDashboard || NSEvent.pressedMouseButtons != 0 {
             pointerWantsDashboard = wantsDashboard
             pointerChangedAt = now
         }
 
-        sports.isInteracting = dashboard || overMusic
+        sports.isInteracting = dashboard || overMusic || overTimer
+        guard !dashboardOpenedByAccessibility else { return }
         let dwell = wantsDashboard ? 0.15 : 0.23
         guard wantsDashboard != dashboardOpen, now - pointerChangedAt >= dwell else { return }
         dashboardOpen = wantsDashboard
-        if !wantsDashboard { presentation.powerOptionsOpen = false }
+        if !wantsDashboard { closeDashboardOptions() }
         syncPanel()
     }
 
     private func syncPanel(animate: Bool = true) {
+        if !animate { previousDashboardFrame = nil }
         guard let panel else { return }
         guard presentation.isVisible else {
             panel.orderOut(nil)
             resizeTask?.cancel()
             resizeTask = nil
             dashboardOpen = false
-            presentation.powerOptionsOpen = false
+            dashboardOpenedByAccessibility = false
+            closeDashboardOptions()
             sports.isInteracting = false
             pointerWantsDashboard = false
             return
@@ -252,16 +297,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             mode = .dashboard
         } else if sports.moment != nil {
             mode = .alert
+        } else if timers.completionVisible {
+            mode = .timerAlert
         } else {
             mode = .compact
         }
 
         guard let layout = panelLayout(for: mode) else { return }
         let visible = panel.isVisible
-        if layout != presentation.layout || !visible {
+        let previousLayout = presentation.layout
+        if layout != previousLayout || !visible {
             let animated = animate && visible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            if mode != presentation.layout.mode {
+            if mode != previousLayout.mode {
                 pointerChangedAt = ProcessInfo.processInfo.systemUptime
+            }
+            // Closing a row can move the controls above a stationary pointer.
+            // Keep its old hover area until the pointer reaches the new panel or leaves.
+            if animate, mode == .dashboard, previousLayout.mode == .dashboard {
+                let pointer = NSEvent.mouseLocation
+                if previousLayout.frame.contains(pointer), !layout.frame.insetBy(dx: -5, dy: -5).contains(pointer) {
+                    previousDashboardFrame = previousLayout.frame
+                }
             }
             resizeTask?.cancel()
             resizeTask = nil
@@ -307,17 +363,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let hasMusic = spotify.track != nil
-        let hasGame = sports.displayedGame != nil
+        let activityCount = (calendar.meeting == nil ? 0 : 1) + (timers.session == nil ? 0 : 1)
+        let scoreWidth: CGFloat = sports.displayedGame == nil ? 0 : 124
+        let activityWidth = activityCount == 0 ? 0 : CGFloat(activityCount) * IslandPresentation.badgeWidth + 14
+        let compactTrailingWing = max(12, scoreWidth + activityWidth)
         let leadingWing: CGFloat
         let trailingWing: CGFloat
         if mode == .compact {
             leadingWing = hasMusic ? IslandPresentation.musicWingWidth : 12
-            trailingWing = hasGame ? 124 : 12
+            trailingWing = compactTrailingWing
         } else {
             let panelWidth: CGFloat = mode == .dashboard ? 454 : 407
             let wing = max(124, (panelWidth - cameraWidth) / 2)
             leadingWing = wing
-            trailingWing = wing
+            trailingWing = mode == .dashboard ? wing : max(wing, compactTrailingWing)
         }
 
         let width = cameraWidth + leadingWing + trailingWing
@@ -327,7 +386,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let statusBounds = statusWindow.convertToScreen(button.convert(button.bounds, to: nil))
             if statusBounds.maxY >= top - barHeight, statusBounds.minX >= center + cameraWidth / 2 {
                 let clearance = x + width - statusBounds.minX + 6
-                scoreEdgeInset = min(max(14, clearance), max(14, trailingWing - 89))
+                scoreEdgeInset = min(max(14, clearance),
+                                     max(14, trailingWing - (scoreWidth == 0 ? 0 : 89) - activityWidth))
             }
         }
 
@@ -340,11 +400,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .alert:
             sportsHeight = 0
             contentHeight = IslandPresentation.alertHeight + IslandPresentation.bottomPadding
+        case .timerAlert:
+            sportsHeight = 0
+            contentHeight = IslandPresentation.activityHeight + IslandPresentation.bottomPadding
         case .dashboard:
             let available = top - screen.visibleFrame.minY - barHeight - 12
             (sportsHeight, contentHeight) = dashboardSize(available: available, hasMusic: hasMusic)
         }
-        let grip: CGFloat = mode == .compact && !hasMusic && !hasGame ? 5 : 0
+        let grip: CGFloat = mode == .compact && !hasMusic && scoreWidth == 0 && activityCount == 0 ? 5 : 0
         let height = barHeight + contentHeight + grip
         return IslandPresentation.Layout(
             mode: mode, frame: CGRect(x: x, y: top - height, width: width, height: height),
@@ -360,8 +423,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let rows = games.reduce(CGFloat.zero) {
             $0 + IslandPresentation.scoreHeight(hasPlay: sports.play(for: $1) != nil)
         } + IslandPresentation.rowSpacing * CGFloat(max(0, games.count - 1))
+        let timerHeight = presentation.timerSetupOpen ? IslandPresentation.timerSetupHeight
+            : (timers.session == nil ? 0 : IslandPresentation.activityHeight)
         let fixedHeight = IslandPresentation.controlsHeight + IslandPresentation.bottomPadding
             + (hasMusic ? IslandPresentation.musicHeight + spacing : 0)
+            + (calendar.meeting == nil ? 0 : IslandPresentation.activityHeight + spacing)
+            + (timerHeight == 0 ? 0 : timerHeight + spacing)
             + (games.isEmpty ? 0 : spacing)
         let sportsHeight = min(rows, max(0, available - fixedHeight))
         return (sportsHeight, fixedHeight + sportsHeight)

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct Track: Equatable {
+    let id: String
     let title: String
     let artist: String
     let artworkURL: URL?
@@ -15,8 +16,13 @@ struct Track: Equatable {
         return min(max(current, 0), duration)
     }
 
+    func atPosition(_ position: TimeInterval) -> Track {
+        Track(id: id, title: title, artist: artist, artworkURL: artworkURL,
+              duration: duration, position: position, playing: playing, sampledAt: .now)
+    }
+
     static let preview = Track(
-        title: "Midnight City", artist: "M83", artworkURL: nil,
+        id: "preview", title: "Midnight City", artist: "M83", artworkURL: nil,
         duration: 243, position: 68, playing: true, sampledAt: .now
     )
 }
@@ -38,6 +44,7 @@ final class Spotify: ObservableObject {
     private var polling: Timer?
     private var artworkTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
+    private var seekDeadline: TimeInterval?
     private var snapshotScript: NSAppleScript?
 
     func start(preview: Bool) {
@@ -67,12 +74,51 @@ final class Spotify: ObservableObject {
 
     func send(_ command: PlaybackCommand) {
         guard !preview, isRunning, !permissionDenied else { return }
+        if command != .toggle { seekDeadline = nil }
         let script = NSAppleScript(source: """
             with timeout of 2 seconds
                 tell application id "\(Self.bundleID)" to \(command.rawValue)
             end timeout
             """)
         _ = execute(script)
+        refreshAfterCommand()
+    }
+
+    func seek(to seconds: TimeInterval, trackID: String) {
+        guard seconds.isFinite, let track, track.id == trackID, track.duration > 0 else { return }
+        let position = min(max(seconds, 0), track.duration)
+        guard preview || (isRunning && !permissionDenied) else { return }
+
+        // Hand off the drag position immediately. Spotify may briefly report the
+        // previous position even after accepting the seek command.
+        if !preview { seekDeadline = ProcessInfo.processInfo.systemUptime + 1 }
+        update(track.atPosition(position))
+        if !preview {
+            // Spotify can advance between our most recent poll and the mouse release.
+            let escapedID = trackID.replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            let script = NSAppleScript(source: """
+                with timeout of 2 seconds
+                    tell application id "\(Self.bundleID)"
+                        if player state is stopped then return false
+                        considering case
+                            if id of current track is not "\(escapedID)" then return false
+                        end considering
+                        set player position to \(position)
+                        return true
+                    end tell
+                end timeout
+                """)
+            let changed = execute(script)?.booleanValue == true
+            if !changed {
+                seekDeadline = nil
+                if self.track?.id == track.id { update(track) }
+            }
+            refreshAfterCommand()
+        }
+    }
+
+    private func refreshAfterCommand() {
         playbackTask?.cancel()
         playbackTask = Task {
             try? await Task.sleep(for: .milliseconds(250))
@@ -102,7 +148,7 @@ final class Spotify: ObservableObject {
                         try
                             set artworkLink to artwork url of song
                         end try
-                        return {playback, name of song, artist of song, artworkLink, duration of song, player position}
+                        return {playback, name of song, artist of song, artworkLink, duration of song, player position, id of song}
                     end tell
                 end timeout
                 """)
@@ -115,7 +161,8 @@ final class Spotify: ObservableObject {
         guard let state = result.atIndex(1)?.stringValue,
               let title = result.atIndex(2)?.stringValue, !title.isEmpty,
               let rawDuration = result.atIndex(5)?.doubleValue,
-              let position = result.atIndex(6)?.doubleValue else {
+              let position = result.atIndex(6)?.doubleValue,
+              let id = result.atIndex(7)?.stringValue else {
             update(nil)
             return
         }
@@ -123,11 +170,19 @@ final class Spotify: ObservableObject {
         // Spotify releases have returned duration in milliseconds despite the scripting definition.
         let duration = rawDuration > 10_000 ? rawDuration / 1_000 : rawDuration
         let artworkURL = result.atIndex(4)?.stringValue.flatMap(URL.init(string:))
-        update(Track(
+        let snapshot = Track(
+            id: id,
             title: title, artist: result.atIndex(3)?.stringValue ?? "",
             artworkURL: artworkURL, duration: duration, position: position,
             playing: state == "playing", sampledAt: .now
-        ))
+        )
+        if let seekDeadline, ProcessInfo.processInfo.systemUptime < seekDeadline,
+           let track, track.id == snapshot.id, abs(snapshot.position - track.elapsed) > 0.5 {
+            update(snapshot.atPosition(track.elapsed))
+        } else {
+            seekDeadline = nil
+            update(snapshot)
+        }
     }
 
     private func execute(_ script: NSAppleScript?) -> NSAppleEventDescriptor? {
@@ -143,6 +198,7 @@ final class Spotify: ObservableObject {
     }
 
     private func update(_ newTrack: Track?) {
+        if newTrack?.id != track?.id { seekDeadline = nil }
         guard track != newTrack else { return }
         let previousArtwork = track?.artworkURL
         track = newTrack
