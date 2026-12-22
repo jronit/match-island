@@ -6,6 +6,8 @@ final class IslandPresentation: ObservableObject {
         case compact, alert, timerAlert, dashboard
     }
 
+    enum Utility { case shelf, mirror }
+
     struct Layout: Equatable {
         var mode: Mode
         var frame: CGRect
@@ -46,6 +48,8 @@ final class IslandPresentation: ObservableObject {
     @Published var timerSetupOpen = false
     @Published var settingsSection: IslandSettings.Section = .general
     @Published var catchUpGameID: SportsGame.ID?
+    @Published var utility: Utility?
+    @Published var shelfReceiving = false
     @Published var layout: Layout
     @Published var canvasFrame: CGRect
     private(set) var animation: Animation?
@@ -70,6 +74,8 @@ final class IslandPresentation: ObservableObject {
     static let alertHeight: CGFloat = 147
     static let activityHeight: CGFloat = 49
     static let timerSetupHeight: CGFloat = 78
+    static let shelfHeight: CGFloat = 123
+    static let mirrorHeight: CGFloat = 270
 
     static let catchUpPlayHeight: CGFloat = 40
 
@@ -86,11 +92,14 @@ struct IslandView: View {
     @ObservedObject var sports: LiveSports
     @ObservedObject var calendar: MeetingCalendar
     @ObservedObject var timers: IslandTimers
+    @ObservedObject var shelf: IslandShelf
+    @ObservedObject var mirror: IslandMirror
     @ObservedObject var presentation: IslandPresentation
     let openSettings: () -> Void
     let openSports: () -> Void
     let setDashboardExpanded: (Bool) -> Void
     let setTimerSetup: (Bool) -> Void
+    let setUtility: (IslandPresentation.Utility?) -> Void
     let setCatchUpGame: (SportsGame.ID?) -> Void
     let togglePowerOptions: () -> Void
     let hideIsland: () -> Void
@@ -131,17 +140,24 @@ struct IslandView: View {
                     }
                 case .dashboard:
                     VStack(spacing: IslandPresentation.sectionSpacing) {
-                        if let track = spotify.track { player(track) }
-                        if let meeting = calendar.meeting { MeetingRow(meeting: meeting) }
-                        if presentation.timerSetupOpen {
-                            TimerSetup { kind, minutes in
-                                timers.start(kind, minutes: minutes)
-                                setTimerSetup(false)
+                        if presentation.utility == .mirror {
+                            MirrorPane(mirror: mirror, close: { setUtility(nil) })
+                        } else {
+                            if let track = spotify.track { player(track) }
+                            if presentation.utility == .shelf {
+                                ShelfPane(shelf: shelf, isReceiving: presentation.shelfReceiving, close: { setUtility(nil) })
                             }
-                        } else if let session = timers.session {
-                            timerRow(session)
+                            if let meeting = calendar.meeting { MeetingRow(meeting: meeting) }
+                            if presentation.timerSetupOpen {
+                                TimerSetup { kind, minutes in
+                                    timers.start(kind, minutes: minutes)
+                                    setTimerSetup(false)
+                                }
+                            } else if let session = timers.session {
+                                timerRow(session)
+                            }
+                            if !sports.expandedGames.isEmpty { scoreStack }
                         }
-                        if !sports.expandedGames.isEmpty { scoreStack }
                         controls
                     }
                     .transition(.opacity.combined(with: .offset(y: -5)))
@@ -612,11 +628,18 @@ struct IslandView: View {
                 compactAction("Hide Island", icon: "eye.slash", action: hideIsland)
                 compactAction("Quit Match Island", icon: "power", action: quit)
             } else {
-                if timers.session == nil {
+                if timers.session == nil && presentation.utility != .mirror {
                     quietIcon(presentation.timerSetupOpen ? "xmark" : "timer",
                               label: presentation.timerSetupOpen ? "Close timer setup" : "Start a timer") {
                         setTimerSetup(!presentation.timerSetupOpen)
                     }
+                }
+                quietIcon(shelf.items.isEmpty ? "tray" : "tray.fill",
+                          label: shelf.items.isEmpty ? "Shelf" : "Shelf, \(shelf.items.count) items") {
+                    setUtility(presentation.utility == .shelf ? nil : .shelf)
+                }
+                quietIcon(presentation.utility == .mirror ? "camera.fill" : "camera", label: "Mirror") {
+                    setUtility(presentation.utility == .mirror ? nil : .mirror)
                 }
                 quietIcon("sportscourt", label: "Sports", action: openSports)
                 quietIcon("gearshape", label: "General Settings", action: openSettings)

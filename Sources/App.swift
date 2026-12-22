@@ -13,7 +13,45 @@ final class IslandPanel: NSPanel {
 }
 
 final class IslandHost: NSHostingView<IslandView> {
+    var shelfDragChanged: ((Bool) -> Void)?
+    var receiveShelfURLs: (([URL]) -> Void)?
+    private var draggedURLs: [URL] = []
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        draggedURLs = IslandShelf.urls(from: sender.draggingPasteboard)
+        let operation = draggingUpdated(sender)
+        if !operation.isEmpty { shelfDragChanged?(true) }
+        return operation
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard !draggedURLs.isEmpty else { return [] }
+        if sender.draggingSourceOperationMask.contains(.copy) { return .copy }
+        if sender.draggingSourceOperationMask.contains(.link) { return .link }
+        return []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        finishShelfDrag()
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        !draggingUpdated(sender).isEmpty
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let accepted = !draggingUpdated(sender).isEmpty
+        if accepted { receiveShelfURLs?(draggedURLs) }
+        finishShelfDrag()
+        return accepted
+    }
+
+    private func finishShelfDrag() {
+        draggedURLs = []
+        shelfDragChanged?(false)
+    }
 }
 
 @MainActor
@@ -22,6 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let sports = LiveSports()
     private let calendar = MeetingCalendar()
     private let timers = IslandTimers()
+    private let shelf = IslandShelf()
+    private let mirror = IslandMirror()
     private let presentation = IslandPresentation()
     private var panel: IslandPanel?
     private var statusItem: NSStatusItem?
@@ -76,6 +116,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] _ in self?.syncPanel() }
             .store(in: &subscriptions)
 
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.publisher(for: NSWorkspace.willSleepNotification)
+            .merge(with: workspace.publisher(for: NSWorkspace.sessionDidResignActiveNotification))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.presentation.utility == .mirror else { return }
+                self.setUtility(nil)
+            }
+            .store(in: &subscriptions)
+
         calendar.start(preview: arguments.contains("--preview-meeting"))
         spotify.start(preview: isPreview)
         sports.refreshNow()
@@ -87,6 +137,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showSettings()
         return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        mirror.close()
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
@@ -147,6 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func openSettingsWindow(section: IslandSettings.Section) {
         presentation.settingsSection = section
+        if presentation.utility == .mirror { setUtility(nil) }
         if dashboardOpenedByAccessibility { setDashboardExpanded(false) }
         if settingsWindow == nil {
             let window = NSWindow(
@@ -204,7 +259,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.animationBehavior = .none
 
         let host = IslandHost(rootView: IslandView(
-            spotify: spotify, sports: sports, calendar: calendar, timers: timers, presentation: presentation,
+            spotify: spotify, sports: sports, calendar: calendar, timers: timers,
+            shelf: shelf, mirror: mirror, presentation: presentation,
             openSettings: { [weak self] in self?.showSettings() },
             openSports: { [weak self] in self?.showSports() },
             setDashboardExpanded: { [weak self] expanded in self?.setDashboardExpanded(expanded) },
@@ -212,6 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.presentation.timerSetupOpen = open
                 self?.syncPanel()
             },
+            setUtility: { [weak self] tool in self?.setUtility(tool) },
             setCatchUpGame: { [weak self] id in
                 guard let self, self.presentation.layout.mode == .dashboard,
                       self.presentation.catchUpGameID != id else { return }
@@ -225,6 +282,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hideIsland: { [weak self] in self?.setVisibility(false) },
             quit: { NSApp.terminate(nil) }
         ))
+        host.shelfDragChanged = { [weak self] active in self?.updateShelfDrag(active) }
+        host.receiveShelfURLs = { [weak self] urls in self?.shelf.add(urls) }
+        host.registerForDraggedTypes(IslandShelf.pasteboardTypes)
         host.sizingOptions = []
         panel.contentView = host
         self.panel = panel
@@ -248,7 +308,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presentation.powerOptionsOpen = false
         presentation.timerSetupOpen = false
         presentation.catchUpGameID = nil
+        presentation.utility = nil
+        presentation.shelfReceiving = false
+        mirror.close()
         previousDashboardFrame = nil
+    }
+
+    private func setUtility(_ tool: IslandPresentation.Utility?) {
+        guard presentation.utility != tool else { return }
+        if presentation.utility == .mirror { mirror.close() }
+        presentation.utility = tool
+        if tool == .mirror { mirror.open() }
+        syncPanel()
+    }
+
+    private func updateShelfDrag(_ active: Bool) {
+        guard presentation.isVisible, presentation.shelfReceiving != active else { return }
+        presentation.shelfReceiving = active
+        pointerChangedAt = ProcessInfo.processInfo.systemUptime
+        if active {
+            dashboardOpen = true
+            presentation.powerOptionsOpen = false
+            setUtility(.shelf)
+            syncPanel()
+        }
     }
 
     private func updatePointer() {
@@ -277,7 +360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         sports.isInteracting = dashboard || overMusic || overTimer
-        guard !dashboardOpenedByAccessibility else { return }
+        guard !dashboardOpenedByAccessibility, !presentation.shelfReceiving, presentation.utility != .mirror else { return }
         let dwell = wantsDashboard ? 0.15 : 0.23
         guard wantsDashboard != dashboardOpen, now - pointerChangedAt >= dwell else { return }
         dashboardOpen = wantsDashboard
@@ -425,8 +508,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func dashboardSize(available: CGFloat, hasMusic: Bool) -> (CGFloat, CGFloat) {
-        let games = sports.expandedGames
         let spacing = IslandPresentation.sectionSpacing
+        if presentation.utility == .mirror {
+            return (0, IslandPresentation.mirrorHeight + IslandPresentation.controlsHeight + IslandPresentation.bottomPadding + spacing)
+        }
+        let games = sports.expandedGames
         let rows = games.reduce(CGFloat.zero) { height, game in
             let showCatchUp = presentation.catchUpGameID == game.id && game.isLive
             return height + IslandPresentation.scoreHeight(
@@ -440,6 +526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             + (hasMusic ? IslandPresentation.musicHeight + spacing : 0)
             + (calendar.meeting == nil ? 0 : IslandPresentation.activityHeight + spacing)
             + (timerHeight == 0 ? 0 : timerHeight + spacing)
+            + (presentation.utility == .shelf ? IslandPresentation.shelfHeight + spacing : 0)
             + (games.isEmpty ? 0 : spacing)
         let sportsHeight = min(rows, max(0, available - fixedHeight))
         return (sportsHeight, fixedHeight + sportsHeight)

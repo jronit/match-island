@@ -15,6 +15,8 @@
     <string>Match Island reads the current track and controls playback in Spotify.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Match Island reads your Calendar events to show upcoming meetings and their join links.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Match Island uses the camera for a live mirror preview when you open Mirror.</string>
     <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
