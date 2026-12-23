@@ -152,8 +152,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &subscriptions)
 
-        calendar.$meeting
-            .combineLatest(timers.$session, calendar.$joined, alerts.$current)
+        calendar.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.syncPanel() }
+            .store(in: &subscriptions)
+
+        timers.$session
+            .combineLatest(alerts.$current)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.syncPanel() }
             .store(in: &subscriptions)
@@ -243,23 +248,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &subscriptions)
 
-        calendar.$alertingMeeting
-            .compactMap { $0 }
-            .receive(on: DispatchQueue.main)
+        calendar.alerts
             .sink { [weak self] in self?.alert(.meeting($0)) }
             .store(in: &subscriptions)
 
-        calendar.$meeting
-            .combineLatest(calendar.$joined)
+        calendar.$meetings
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] meeting, joined in
-                guard let self else { return }
-                if let meeting, !joined.contains(meeting.key) {
-                    self.alerts.update(.meeting(meeting))
-                } else {
-                    self.alerts.withdraw(.meeting)
-                }
-            }
+            .sink { [weak self] in self?.alerts.update(meetings: $0) }
+            .store(in: &subscriptions)
+
+        // Joining one of two meetings that start together closes the alert for both.
+        calendar.$joined
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.alerts.withdraw(.meeting) }
             .store(in: &subscriptions)
     }
 
@@ -274,7 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var mostUrgent: UrgentItem? {
-        if let meeting = calendar.meeting, !calendar.joined.contains(meeting.key) { return .meeting }
+        if !calendar.meetings.isEmpty { return .meeting }
         if let job = jobs.shown.first(where: { $0.state == .needsYou }) { return .job(job.id) }
         if let session = timers.session, session.isUrgent(at: .now) { return .timer }
         if let job = jobs.shown.last(where: { $0.isUrgent(at: .now) }) { return .job(job.id) }
@@ -724,7 +726,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var otherItems: [CompactItem] {
         var ranked: [(item: CompactItem, rank: Int)] = []
         if let job = jobs.foremost { ranked.append((.job, job.state == .needsYou ? 0 : (job.finished ? 3 : 5))) }
-        if let meeting = calendar.meeting { ranked.append((.meeting, calendar.joined.contains(meeting.key) ? 6 : 1)) }
+        if !calendar.meetings.isEmpty { ranked.append((.meeting, 1)) }
         if let session = timers.session { ranked.append((.timer(paused: session.paused), session.finished ? 2 : 4)) }
         return ranked.sorted { $0.rank < $1.rank }.map(\.item)
     }
@@ -791,6 +793,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let height = switch alerts.current {
             case .goal(let moment): IslandPresentation.goalHeight(for: moment.alertDetail)
             case .pregame(let notice): IslandPresentation.goalHeight(for: notice.detail(at: .now))
+            case .meeting(let meeting): IslandPresentation.jobsHeight(calendar.startingWith(meeting).count)
             case .job(let job): IslandPresentation.jobAlertHeight(for: job.detail)
             default: IslandPresentation.activityHeight
             }
@@ -815,7 +818,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func dashboardSize(available: CGFloat, hasMusic: Bool) -> (CGFloat, CGFloat) {
         let spacing = IslandPresentation.sectionSpacing
         if presentation.utility == .mirror {
-            let meetingHeight = calendar.meeting == nil ? 0 : IslandPresentation.activityHeight + spacing
+            let meetings = calendar.meetings.count
+            let meetingHeight = meetings == 0 ? 0 : IslandPresentation.jobsHeight(meetings) + spacing
             return (0, meetingHeight + IslandPresentation.mirrorHeight + IslandPresentation.controlsHeight
                 + IslandPresentation.bottomPadding + spacing)
         }
@@ -831,7 +835,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             : (timers.session == nil ? 0 : IslandPresentation.activityHeight)
         let fixedHeight = IslandPresentation.controlsHeight + IslandPresentation.bottomPadding
             + (hasMusic ? IslandPresentation.musicHeight + spacing : 0)
-            + (calendar.meeting == nil ? 0 : IslandPresentation.activityHeight + spacing)
+            + (calendar.meetings.isEmpty ? 0 : IslandPresentation.jobsHeight(calendar.meetings.count) + spacing)
+            + (presentation.utility == .agenda ? IslandPresentation.agendaHeight(calendar.hasAccess ? calendar.agenda.count : 1) + spacing
+               : (calendar.next == nil ? 0 : IslandPresentation.nextGameHeight + spacing))
             + (jobs.shown.isEmpty ? 0 : IslandPresentation.jobsHeight(jobs.visible.count) + spacing)
             + (timerHeight == 0 ? 0 : timerHeight + spacing)
             + (presentation.utility == .shelf ? IslandPresentation.shelfHeight + spacing : 0)

@@ -6,7 +6,7 @@ final class IslandPresentation: ObservableObject {
         case compact, alert, dashboard
     }
 
-    enum Utility { case shelf, mirror }
+    enum Utility { case shelf, agenda, mirror }
 
     struct Layout: Equatable {
         var mode: Mode
@@ -119,6 +119,13 @@ final class IslandPresentation: ObservableObject {
     static let playHeight: CGFloat = 22
     static let nextGameHeight: CGFloat = 22
     static let gameSpacing: CGFloat = 17
+    static let agendaRowHeight: CGFloat = 28
+
+    /// Five lines, then it scrolls. A line showing halfway says there's more.
+    static func agendaHeight(_ count: Int) -> CGFloat {
+        agendaRowHeight * (count > 5 ? 5.5 : CGFloat(max(1, count)))
+    }
+
     static let alertPlaySize: CGFloat = 12
     static let jobDetailSize: CGFloat = 11
     static let jobSpacing: CGFloat = 10
@@ -179,7 +186,7 @@ enum CompactItem: Hashable {
         case .music: 88
         case .game: 110
         case .job: 94
-        case .meeting: 62
+        case .meeting: 68
         case .level: 104
         case .device(let wide): wide ? 94 : 62
         case .timer(let paused): 62 + (paused ? Self.endButtonWidth : 0)
@@ -224,14 +231,14 @@ struct IslandView: View {
             && jobs.shown.isEmpty
     }
 
-    private enum DashboardSection { case music, shelf, meeting, jobs, timer, games, nextGame, mirror }
+    private enum DashboardSection { case music, shelf, meeting, jobs, timer, games, nextEvent, nextGame, agenda, mirror }
 
     /// Spotify first, then the item that was urgent on opening, then the usual order.
     private var sections: [DashboardSection] {
-        if presentation.utility == .mirror { return calendar.meeting == nil ? [.mirror] : [.meeting, .mirror] }
+        if presentation.utility == .mirror { return calendar.meetings.isEmpty ? [.mirror] : [.meeting, .mirror] }
         var sections: [DashboardSection] = []
         if spotify.track != nil { sections.append(.music) }
-        if calendar.meeting != nil { sections.append(.meeting) }
+        if !calendar.meetings.isEmpty { sections.append(.meeting) }
         if !jobs.shown.isEmpty { sections.append(.jobs) }
         if presentation.timerSetupOpen || timers.session != nil { sections.append(.timer) }
         if !sports.expandedGames.isEmpty { sections.append(.games) }
@@ -246,9 +253,11 @@ struct IslandView: View {
             let section = sections.remove(at: index)
             sections.insert(section, at: sections.first == .music ? 1 : 0)
         }
+        if calendar.next != nil, presentation.utility != .agenda { sections.append(.nextEvent) }
         if sports.expandedGames.isEmpty, sports.nextGame != nil { sections.append(.nextGame) }
         // Opens right above its icon, so it appears under the pointer and nothing above it moves.
         if presentation.utility == .shelf { sections.append(.shelf) }
+        if presentation.utility == .agenda { sections.append(.agenda) }
         return sections
     }
 
@@ -448,7 +457,7 @@ struct IslandView: View {
             if let meeting = calendar.meeting {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     compactBadge("calendar", meeting.countdown(at: context.date), color: compactColor(item))
-                        .accessibilityLabel("\(meeting.title), \(meeting.countdown(at: context.date))")
+                        .accessibilityLabel("\(meeting.title), \(meeting.timing(at: context.date))")
                 }
             }
         case .timer(let paused):
@@ -574,11 +583,16 @@ struct IslandView: View {
             ShelfPane(shelf: shelf, clipboard: clipboard, showsClipboard: $presentation.showsClipboard,
                       isReceiving: presentation.shelfReceiving)
         case .meeting:
-            if let meeting = calendar.meeting {
-                MeetingRow(meeting: meeting) { calendar.join(meeting) }
-                    .modifier(Highlight(active: isHighlighted(.meeting)))
-                    .modifier(Closable(label: "Hide this meeting") { calendar.hide(meeting) })
+            VStack(spacing: IslandPresentation.jobSpacing) {
+                ForEach(calendar.meetings, id: \.key) { meeting in
+                    MeetingRow(meeting: meeting) { calendar.join(meeting) }
+                        .modifier(Highlight(active: isHighlighted(.meeting) && meeting.key == calendar.meeting?.key))
+                        .modifier(Closable(label: "Hide \(meeting.title)") { calendar.hide(meeting) })
+                }
             }
+        case .nextEvent:
+            if let event = calendar.next { NextEventRow(event: event) { setUtility(.agenda) } }
+        case .agenda: AgendaPane(calendar: calendar)
         case .timer:
             if presentation.timerSetupOpen {
                 TimerSetup { kind, minutes in
@@ -764,7 +778,12 @@ struct IslandView: View {
 
     @ViewBuilder private func alertContent(_ alert: IslandAlert) -> some View {
         switch alert {
-        case .meeting(let meeting): MeetingRow(meeting: meeting) { calendar.join(meeting) }
+        case .meeting(let meeting):
+            VStack(spacing: IslandPresentation.jobSpacing) {
+                ForEach(calendar.startingWith(meeting), id: \.key) { meeting in
+                    MeetingRow(meeting: meeting) { calendar.join(meeting) }
+                }
+            }
         case .timer(let session): timerRow(session)
         case .job(let job): jobRow(job, detailLines: 2)
         case .goal(let moment):
@@ -945,6 +964,12 @@ struct IslandView: View {
                 setUtility(presentation.utility == .mirror ? nil : .mirror)
             } icon: {
                 MirrorIcon()
+            }
+            if calendar.enabled {
+                quietIcon("calendar", label: presentation.utility == .agenda ? "Close today’s schedule" : "Today’s schedule",
+                          active: presentation.utility == .agenda) {
+                    setUtility(presentation.utility == .agenda ? nil : .agenda)
+                }
             }
             // Last in its group, so the other tools stay put while a timer is running.
             if timers.session == nil && presentation.utility != .mirror {

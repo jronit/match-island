@@ -39,11 +39,21 @@ Ten minutes before a team or game you follow starts, the island shows the start 
 
 Each league’s page in **Following** has a **Standings** tab, with your teams highlighted. Click a team to see its fixtures.
 
-The island opens by itself for a meeting one minute before it starts, a coding agent that needs you, a finished timer, a finished agent or command, a score alert, or a game about to start. It shows one at a time in that order; anything that has to wait appears next if it's still current. Keep the pointer on an alert to hold it open. When you open the dashboard, Spotify stays at the top if it’s running, the most urgent item comes next, and everything else keeps its usual order. An upcoming meeting also stays above Mirror. Meeting alerts show the meeting's title, including while you share your screen.
+The island opens by itself for a meeting one minute before it starts and again at the start, a coding agent that needs you, a finished timer, a finished agent or command, a score alert, or a game about to start. It shows one at a time in that order; anything that has to wait appears next if it's still current. Keep the pointer on an alert to hold it open. When you open the dashboard, Spotify stays at the top if it’s running, the most urgent item comes next, and everything else keeps its usual order. An upcoming meeting also stays above Mirror. Meeting alerts show the meeting's title, including while you share your screen.
 
 Sports uses ESPN's public scoreboard and team directory. The initial catalog covers 12 leagues across soccer, basketball, football, baseball, and hockey. The app refreshes tracked leagues about every 15 seconds during followed live games and once a minute otherwise. Scoring alerts match ESPN’s play-by-play to the score so the cards can show who scored and how. The level of detail depends on what ESPN provides. **Replay Arsenal Goal** is still available to test the animation anytime.
 
 To use Spotify, play a track in the desktop app and allow the macOS Automation prompt. The compact island shows the album cover, small bars that move while music plays, and a play/pause button. The bars, progress, and the soft light behind the open player take their color from the cover. Hover for the full playback controls. Click the artwork or track name to open Spotify. If you initially deny access, enable Spotify for Match Island in System Settings → Privacy & Security → Automation and choose **Retry Spotify Access** from the Match Island menu.
+
+## Meetings
+
+Click the calendar in the open island, or go to **Settings → Meetings**, and choose **Connect Calendar**. It reads the accounts in the Mac’s Calendar app, so add Google or Outlook there first.
+
+The open island shows your next event today in one line. Click it, or the calendar button, for the rest of the day. Five minutes before a meeting, a countdown appears beside the camera. The island opens one minute before, and again at the start if you haven’t joined. Meetings that overlap each get their own row. Once you join, the meeting leaves the island; to rejoin, open today’s schedule. If you don’t join, it stays for up to 15 minutes, or five if it has no link.
+
+**Join** looks for the meeting’s link in the event’s URL, location, and notes, including links rewritten by Outlook and other mail filters. Zoom and Teams links open in their apps when installed, and everything else opens in your browser. **Open Link** means the event only has some other web link.
+
+In **Settings → Meetings**, choose which calendars count and when the countdown starts. Events with no link or guests, such as appointments, appear in today’s schedule but only count down if you turn on **Count Down to Every Event**. All-day, canceled, and declined events are left out.
 
 ## Volume, brightness, headphones, and battery
 

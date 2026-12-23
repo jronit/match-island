@@ -43,7 +43,7 @@ enum IslandAlert: Equatable {
     /// A finished timer or an open request waits until it is shown. Everything else goes stale.
     func isCurrent(arrived: Date, now: Date) -> Bool {
         switch self {
-        case .meeting(let meeting): now < meeting.start.addingTimeInterval(60)
+        case .meeting(let meeting): now < meeting.start.addingTimeInterval(120)
         case .timer: true
         case .job(let job): !job.finished || now.timeIntervalSince(arrived) < 120
         case .goal: now.timeIntervalSince(arrived) < 30
@@ -54,8 +54,7 @@ enum IslandAlert: Equatable {
     func announcement(at now: Date) -> String {
         switch self {
         case .meeting(let meeting):
-            meeting.start > now ? "\(meeting.title) starts in \(Int(ceil(meeting.start.timeIntervalSince(now)))) seconds"
-                : "\(meeting.title) is starting now"
+            "\(meeting.title). \(meeting.timing(at: now))"
         case .timer(let session): "\(session.kind.rawValue) complete"
         case .job(let job): [job.title, job.status(at: now), job.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ". ")
         case .goal(let moment): "\(moment.title). \(moment.game.matchup), \(moment.game.score)"
@@ -140,6 +139,21 @@ final class AlertCenter: ObservableObject {
         func latest(_ alert: IslandAlert) -> IslandAlert? {
             guard case .job(let old) = alert else { return alert }
             return jobs.first { $0.id == old.id && $0.state != .working }.map { .job($0) }
+        }
+        waiting = waiting.compactMap { entry in latest(entry.alert).map { Entry(alert: $0, arrived: entry.arrived) } }
+        guard let current else { return }
+        if let updated = latest(current) {
+            if updated != current { self.current = updated }
+        } else {
+            finish()
+        }
+    }
+
+    /// Keeps meeting alerts current, and drops those that were joined, hidden, or moved.
+    func update(meetings: [UpcomingMeeting]) {
+        func latest(_ alert: IslandAlert) -> IslandAlert? {
+            guard case .meeting(let old) = alert else { return alert }
+            return meetings.first { $0.key == old.key }.map { .meeting($0) }
         }
         waiting = waiting.compactMap { entry in latest(entry.alert).map { Entry(alert: $0, arrived: entry.arrived) } }
         guard let current else { return }

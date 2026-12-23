@@ -13,13 +13,14 @@ struct IslandSettings: View {
     @StateObject private var directory = TeamLists()
 
     enum Section: String, CaseIterable, Identifiable {
-        case games = "Games", following = "Following", general = "General", alerts = "Score Alerts"
+        case games = "Games", following = "Following", general = "General", meetings = "Meetings", alerts = "Score Alerts"
         var id: String { rawValue }
         var icon: String {
             switch self {
-            case .games: "calendar"
+            case .games: "sportscourt"
             case .following: "star"
             case .general: "gearshape"
+            case .meetings: "calendar"
             case .alerts: "bell"
             }
         }
@@ -32,7 +33,7 @@ struct IslandSettings: View {
                 set: { if let section = $0 { presentation.settingsSection = section } }
             )) {
                 SwiftUI.Section { ForEach([Section.games, .following], content: sidebarRow) }
-                SwiftUI.Section { ForEach([Section.general, .alerts], content: sidebarRow) }
+                SwiftUI.Section { ForEach([Section.general, .meetings, .alerts], content: sidebarRow) }
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 180, max: 220)
             .toolbar(removing: .sidebarToggle)
@@ -42,8 +43,9 @@ struct IslandSettings: View {
             case .following:
                 FollowingPage(sports: sports, directory: directory, path: $presentation.followingPath)
             case .general:
-                GeneralPage(calendar: calendar, clipboard: clipboard, keys: keys, glances: glances, presentation: presentation,
+                GeneralPage(clipboard: clipboard, keys: keys, glances: glances, presentation: presentation,
                             setVisibility: setVisibility, quit: quit)
+            case .meetings: MeetingsPage(calendar: calendar)
             case .alerts: ScoreAlertsPage(sports: sports)
             }
         }
@@ -66,7 +68,6 @@ struct IslandSettings: View {
 }
 
 private struct GeneralPage: View {
-    @ObservedObject var calendar: MeetingCalendar
     @ObservedObject var clipboard: ClipboardHistory
     @ObservedObject var keys: SystemKeys
     @ObservedObject var glances: SystemGlances
@@ -103,15 +104,6 @@ private struct GeneralPage: View {
                 if let loginError { Text(loginError).foregroundStyle(.red) }
             }
             Section {
-                if calendar.hasAccess {
-                    Toggle(isOn: Binding(get: { calendar.enabled }, set: calendar.setEnabled)) { meetingLabel }
-                } else {
-                    LabeledContent {
-                        Button(calendar.needsSystemSettings ? "Calendar Access…" : "Connect Calendar",
-                               action: calendar.connect)
-                            .disabled(calendar.requestingAccess)
-                    } label: { meetingLabel }
-                }
                 Toggle(isOn: Binding(get: { clipboard.enabled }, set: clipboard.setEnabled)) {
                     Text("Clipboard History")
                     Text("Keep your last \(ClipboardHistory.limit) copies in the Shelf until you quit. Skips anything marked private, such as passwords.")
@@ -146,7 +138,6 @@ private struct GeneralPage: View {
         .onAppear { loginStatus = SMAppService.mainApp.status }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             loginStatus = SMAppService.mainApp.status
-            calendar.refresh()
         }
     }
 
@@ -154,11 +145,6 @@ private struct GeneralPage: View {
         Text("Volume and Brightness")
         Text(keys.allowed ? "Show them in the island instead of the macOS pop-up."
              : "Show them in the island instead of the macOS pop-up. Needs Accessibility access to handle those keys.")
-    }
-
-    @ViewBuilder private var meetingLabel: some View {
-        Text("Upcoming Meetings")
-        Text("Show meetings \(MeetingCalendar.leadMinutes) minutes before they start.")
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
@@ -174,6 +160,65 @@ private struct GeneralPage: View {
             loginError = error.localizedDescription
         }
         loginStatus = service.status
+    }
+}
+
+private struct MeetingsPage: View {
+    @ObservedObject var calendar: MeetingCalendar
+
+    private var accounts: [(name: String, calendars: [MeetingCalendar.Source])] {
+        Dictionary(grouping: calendar.sources, by: \.account).map { ($0.key, $0.value) }.sorted { $0.name < $1.name }
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                if calendar.hasAccess {
+                    Toggle(isOn: Binding(get: { calendar.enabled }, set: calendar.setEnabled)) { label }
+                } else {
+                    LabeledContent {
+                        Button(calendar.needsSystemSettings ? "Calendar Access…" : "Connect Calendar",
+                               action: calendar.connect)
+                            .disabled(calendar.requestingAccess)
+                    } label: { label }
+                }
+            }
+            if calendar.hasAccess, calendar.enabled {
+                Section {
+                    Picker(selection: Binding(get: { calendar.leadMinutes }, set: calendar.setLeadMinutes)) {
+                        ForEach(MeetingCalendar.leadChoices, id: \.self) { Text("\($0) minutes before").tag($0) }
+                    } label: {
+                        Text("Start Countdown")
+                        Text("The island also opens one minute before, and again at the start if you haven’t joined.")
+                    }
+                    .pickerStyle(.menu)
+                    Toggle(isOn: Binding(get: { calendar.includesSolo }, set: calendar.setIncludesSolo)) {
+                        Text("Count Down to Every Event")
+                        Text("Include events with no link or guests, such as appointments. They’re always in today’s schedule.")
+                    }
+                }
+                ForEach(accounts, id: \.name) { account in
+                    Section(account.name.isEmpty ? "Calendars" : account.name) {
+                        ForEach(account.calendars) { source in
+                            Toggle(source.title, isOn: Binding(
+                                get: { !calendar.skippedCalendars.contains(source.id) },
+                                set: { calendar.setCalendar(source.id, shown: $0) }
+                            ))
+                        }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Meetings")
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            calendar.refresh()
+        }
+    }
+
+    @ViewBuilder private var label: some View {
+        Text("Show Meetings")
+        Text("Uses the accounts in the Mac’s Calendar app, including Google and Outlook if you’ve added them there.")
     }
 }
 

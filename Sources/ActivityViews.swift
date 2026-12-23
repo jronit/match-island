@@ -15,21 +15,144 @@ struct MeetingRow: View {
                     Text(meeting.title)
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
-                    Text([meeting.countdown(at: context.date) == "Now" ? "Starting now" : "In " + meeting.countdown(at: context.date),
-                          meeting.location].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 11))
+                    Text([meeting.timing(at: context.date), meeting.location].compactMap { $0 }.joined(separator: ", "))
+                        .font(IslandStyle.caption)
                         .foregroundStyle(IslandStyle.muted)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 5)
                 if meeting.joinURL != nil {
-                    Button("Join", action: join)
+                    Button(meeting.joinLabel, action: join)
                         .buttonStyle(UtilityButtonStyle(prominent: true))
-                        .accessibilityLabel("Join \(meeting.title)")
+                        .fixedSize()
+                        .accessibilityLabel("\(meeting.joinLabel), \(meeting.title)")
                 }
             }
             .frame(height: IslandPresentation.activityHeight)
         }
+    }
+}
+
+/// One quiet line for the next event today. Opens the rest of the day.
+struct NextEventRow: View {
+    let event: UpcomingMeeting
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            TimelineView(.everyMinute) { context in
+                HStack(spacing: 8) {
+                    Image(systemName: "calendar")
+                        .foregroundStyle(IslandStyle.muted)
+                        .frame(width: 20)
+                    Text(event.title)
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(event.startLabel(at: context.date))
+                        .font(IslandStyle.caption)
+                        .foregroundStyle(hovering ? IslandStyle.text : IslandStyle.muted)
+                        .fixedSize()
+                }
+                .frame(height: IslandPresentation.nextGameHeight)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Next: \(event.title), \(event.startLabel(at: context.date))")
+            }
+        }
+        .buttonStyle(CardButtonStyle())
+        .onHover { hovering = $0 }
+        .accessibilityHint("Shows the rest of your day")
+    }
+}
+
+/// The rest of today, one line each.
+struct AgendaPane: View {
+    @ObservedObject var calendar: MeetingCalendar
+    @State private var timeWidth: CGFloat = 0
+
+    var body: some View {
+        let events = calendar.agenda
+        if !calendar.hasAccess {
+            message("See your day and join meetings here.") {
+                Button(calendar.needsSystemSettings ? "Calendar Access…" : "Connect Calendar", action: calendar.connect)
+                    .buttonStyle(UtilityButtonStyle())
+                    .fixedSize()
+                    .disabled(calendar.requestingAccess)
+            }
+        } else if events.isEmpty {
+            message(calendar.meetings.isEmpty ? "Nothing left today" : "Nothing else today") {
+                if let first = calendar.tomorrow {
+                    Text("Tomorrow starts at \(first.start.formatted(date: .omitted, time: .shortened))")
+                        .font(IslandStyle.caption)
+                        .foregroundStyle(IslandStyle.muted)
+                        .fixedSize()
+                        .help(first.title)
+                        .accessibilityLabel("Tomorrow starts with \(first.title), \(first.start.formatted(date: .omitted, time: .shortened))")
+                }
+            }
+        } else {
+            TimelineView(.everyMinute) { context in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(events, id: \.key) { row($0, at: context.date) }
+                    }
+                    .onPreferenceChange(TimeWidth.self) { width in MainActor.assumeIsolated { timeWidth = width } }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+            .frame(height: IslandPresentation.agendaHeight(events.count))
+        }
+    }
+
+    private func row(_ event: UpcomingMeeting, at now: Date) -> some View {
+        let started = event.start <= now
+        return HStack(spacing: 12) {
+            Text(started ? "Now" : event.start.formatted(date: .omitted, time: .shortened))
+                .font(IslandStyle.caption)
+                .foregroundStyle(started ? IslandStyle.text : IslandStyle.muted)
+                .fixedSize()
+                .background { GeometryReader { Color.clear.preference(key: TimeWidth.self, value: $0.size.width) } }
+                .frame(width: timeWidth, alignment: .leading)
+            Text(event.title)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+                .help(event.title)
+            Spacer(minLength: 0)
+            if started, event.joinURL != nil {
+                Button(event.joinLabel) { calendar.join(event) }
+                    .buttonStyle(UtilityButtonStyle())
+                    .fixedSize()
+                    .accessibilityLabel("\(event.joinLabel), \(event.title)")
+            } else if let place = event.service?.rawValue ?? event.location, !place.isEmpty {
+                Text(place)
+                    .font(IslandStyle.caption)
+                    .foregroundStyle(IslandStyle.muted)
+                    .lineLimit(1)
+                    .frame(maxWidth: 130, alignment: .trailing)
+                    .fixedSize(horizontal: event.service != nil, vertical: false)
+            }
+        }
+        .frame(height: IslandPresentation.agendaRowHeight)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func message(_ text: String, @ViewBuilder trailing: () -> some View) -> some View {
+        HStack(spacing: 8) {
+            Text(text)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(IslandStyle.muted)
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .frame(height: IslandPresentation.agendaRowHeight)
+    }
+
+    /// Lines up the titles after the longest time.
+    private struct TimeWidth: PreferenceKey {
+        static let defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
     }
 }
 
