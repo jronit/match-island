@@ -4,16 +4,18 @@ import Combine
 /// Something worth expanding the island for. Lower ranks go first.
 enum IslandAlert: Equatable {
     case meeting(UpcomingMeeting)
+    case ending(UpcomingMeeting, next: UpcomingMeeting?)
     case timer(TimerSession)
     case job(Job)
     case goal(ScoreMoment)
     case pregame(PregameNotice)
 
-    enum Kind: Int, CaseIterable { case meeting, request, timer, finished, goal, pregame }
+    enum Kind: Int, CaseIterable { case meeting, request, ending, timer, finished, goal, pregame }
 
     var kind: Kind {
         switch self {
         case .meeting: .meeting
+        case .ending: .ending
         case .timer: .timer
         case .job(let job): job.finished ? .finished : .request
         case .goal: .goal
@@ -24,6 +26,7 @@ enum IslandAlert: Equatable {
     var id: String {
         switch self {
         case .meeting(let meeting): "meeting:\(meeting.key)"
+        case .ending(let meeting, _): "ending:\(meeting.key)"
         case .timer: "timer"
         case .job(let job): "job:\(job.id)"
         case .goal(let moment): "goal:\(moment.game.id)"
@@ -35,7 +38,7 @@ enum IslandAlert: Equatable {
         switch self {
         case .meeting: 12
         case .job(let job): job.finished ? 8 : 12
-        case .timer, .pregame: 8
+        case .timer, .pregame, .ending: 8
         case .goal: 6
         }
     }
@@ -44,6 +47,7 @@ enum IslandAlert: Equatable {
     func isCurrent(arrived: Date, now: Date) -> Bool {
         switch self {
         case .meeting(let meeting): now < meeting.start.addingTimeInterval(120)
+        case .ending(let meeting, _): !meeting.isOver(at: now)
         case .timer: true
         case .job(let job): !job.finished || now.timeIntervalSince(arrived) < 120
         case .goal: now.timeIntervalSince(arrived) < 30
@@ -55,6 +59,7 @@ enum IslandAlert: Equatable {
         switch self {
         case .meeting(let meeting):
             "\(meeting.title). \(meeting.timing(at: now))"
+        case .ending(let meeting, let next): "\(meeting.minutesLeft(at: now)) minutes left in \(meeting.title). \(meeting.afterward(next))"
         case .timer(let session): "\(session.kind.rawValue) complete"
         case .job(let job): [job.title, job.status(at: now), job.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ". ")
         case .goal(let moment): "\(moment.title). \(moment.game.matchup), \(moment.game.score)"

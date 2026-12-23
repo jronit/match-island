@@ -77,6 +77,9 @@ final class IslandPresentation: ObservableObject {
     @Published var gamesPath: [FollowingRoute] = []
     @Published var catchUpGameID: SportsGame.ID?
     @Published var utility: Utility?
+    @Published var agendaDay = AgendaDay.today
+    /// The event whose details are open in the calendar.
+    @Published var openEvent: String?
     /// Keeps the dashboard open after the pointer leaves.
     @Published var pinned = false
     /// The Shelf was opened by hovering, so it closes when the pointer moves off it.
@@ -119,13 +122,6 @@ final class IslandPresentation: ObservableObject {
     static let playHeight: CGFloat = 22
     static let nextGameHeight: CGFloat = 22
     static let gameSpacing: CGFloat = 17
-    static let agendaRowHeight: CGFloat = 32
-
-    /// Five lines, then it scrolls. A line showing halfway says there's more.
-    static func agendaHeight(_ count: Int) -> CGFloat {
-        agendaRowHeight * (count > 5 ? 5.5 : CGFloat(max(1, count)))
-    }
-
     static let alertPlaySize: CGFloat = 12
     static let jobDetailSize: CGFloat = 11
     static let jobSpacing: CGFloat = 10
@@ -186,7 +182,7 @@ enum CompactItem: Hashable {
         case .music: 88
         case .game: 110
         case .job: 94
-        case .meeting: 68
+        case .meeting: 78
         case .level: 104
         case .device(let wide): wide ? 94 : 62
         case .timer(let paused): 62 + (paused ? Self.endButtonWidth : 0)
@@ -213,6 +209,7 @@ struct IslandView: View {
     let setTimerSetup: (Bool) -> Void
     let setUtility: (IslandPresentation.Utility?) -> Void
     let peekShelf: () -> Void
+    let showAgenda: (AgendaDay, String?) -> Void
     let setCatchUpGame: (SportsGame.ID?) -> Void
     let togglePowerOptions: () -> Void
     let dismissAlert: () -> Void
@@ -227,7 +224,7 @@ struct IslandView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var idle: Bool {
-        spotify.track == nil && sports.barGames.isEmpty && calendar.meeting == nil && timers.session == nil
+        spotify.track == nil && sports.barGames.isEmpty && calendar.rows.isEmpty && timers.session == nil
             && jobs.shown.isEmpty
     }
 
@@ -235,11 +232,11 @@ struct IslandView: View {
 
     /// Spotify first, then the item that was urgent on opening, then the usual order.
     private var sections: [DashboardSection] {
-        if presentation.utility == .mirror { return calendar.meetings.isEmpty ? [.mirror] : [.calendar, .mirror] }
+        if presentation.utility == .mirror { return calendar.rows.isEmpty ? [.mirror] : [.calendar, .mirror] }
         var sections: [DashboardSection] = []
         if spotify.track != nil { sections.append(.music) }
         // Always in this one place: the nearest meeting or next event, or the whole day.
-        if !calendar.meetings.isEmpty || calendar.next != nil || presentation.utility == .agenda { sections.append(.calendar) }
+        if !calendar.rows.isEmpty || calendar.next != nil || presentation.utility == .agenda { sections.append(.calendar) }
         if !jobs.shown.isEmpty { sections.append(.jobs) }
         if presentation.timerSetupOpen || timers.session != nil { sections.append(.timer) }
         if !sports.expandedGames.isEmpty { sections.append(.games) }
@@ -458,6 +455,12 @@ struct IslandView: View {
                     compactBadge("calendar", meeting.countdown(at: context.date), color: compactColor(item))
                         .accessibilityLabel("\(meeting.title), \(meeting.timing(at: context.date))")
                 }
+            } else if let current = calendar.current {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    compactBadge("calendar", current.timeLeft(at: context.date), color: compactColor(item))
+                        .lineLimit(1)
+                        .accessibilityLabel("\(current.title), \(current.remaining(at: context.date))")
+                }
             }
         case .timer(let paused):
             if let session = timers.session {
@@ -555,6 +558,11 @@ struct IslandView: View {
         }
     }
 
+    private func meetingRow(_ meeting: UpcomingMeeting) -> some View {
+        MeetingRow(meeting: meeting, isCurrent: calendar.current?.key == meeting.key, join: { calendar.join(meeting) },
+                   open: { showAgenda(.today, meeting.key) })
+    }
+
     private func timerRow(_ session: TimerSession) -> some View {
         TimerRow(session: session, pause: timers.togglePause,
                  extend: { timers.start(session.kind, minutes: 5) }, dismiss: timers.dismiss)
@@ -583,18 +591,19 @@ struct IslandView: View {
                       isReceiving: presentation.shelfReceiving)
         case .calendar:
             if presentation.utility == .agenda {
-                AgendaPane(calendar: calendar).transition(.opacity)
-            } else if !calendar.meetings.isEmpty {
+                CalendarPane(calendar: calendar, day: presentation.agendaDay, openEvent: presentation.openEvent, show: showAgenda)
+                    .transition(.opacity)
+            } else if !calendar.rows.isEmpty {
                 VStack(spacing: IslandPresentation.jobSpacing) {
-                    ForEach(calendar.meetings, id: \.key) { meeting in
-                        MeetingRow(meeting: meeting) { calendar.join(meeting) }
+                    ForEach(calendar.rows, id: \.key) { meeting in
+                        meetingRow(meeting)
                             .modifier(Highlight(active: isHighlighted(.meeting) && meeting.key == calendar.meeting?.key))
                             .modifier(Closable(label: "Hide \(meeting.title)") { calendar.hide(meeting) })
                     }
                 }
                 .transition(.opacity)
             } else if let event = calendar.next {
-                NextEventRow(event: event) { setUtility(.agenda) }.transition(.opacity)
+                NextEventRow(event: event) { showAgenda(.today, event.key) }.transition(.opacity)
             }
         case .timer:
             if presentation.timerSetupOpen {
@@ -784,9 +793,10 @@ struct IslandView: View {
         case .meeting(let meeting):
             VStack(spacing: IslandPresentation.jobSpacing) {
                 ForEach(calendar.startingWith(meeting), id: \.key) { meeting in
-                    MeetingRow(meeting: meeting) { calendar.join(meeting) }
+                    meetingRow(meeting)
                 }
             }
+        case .ending(let meeting, let next): EndingRow(meeting: meeting, next: next) { showAgenda(.today, next?.key) }
         case .timer(let session): timerRow(session)
         case .job(let job): jobRow(job, detailLines: 2)
         case .goal(let moment):
@@ -971,7 +981,13 @@ struct IslandView: View {
             if calendar.enabled {
                 quietIcon("calendar", label: presentation.utility == .agenda ? "Close today’s schedule" : "Today’s schedule",
                           active: presentation.utility == .agenda) {
-                    setUtility(presentation.utility == .agenda ? nil : .agenda)
+                    if presentation.utility == .agenda {
+                        setUtility(nil)
+                    } else {
+                        // Once today is done, tomorrow is what's worth seeing.
+                        let done = calendar.events(on: .today).isEmpty && !calendar.events(on: .tomorrow).isEmpty
+                        showAgenda(done ? .tomorrow : .today, nil)
+                    }
                 }
             }
             // Last in its group, so the other tools stay put while a timer is running.

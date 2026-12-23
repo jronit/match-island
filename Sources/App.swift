@@ -252,6 +252,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] in self?.alert(.meeting($0)) }
             .store(in: &subscriptions)
 
+        calendar.ending
+            .sink { [weak self] in
+                guard let self else { return }
+                self.alert(.ending($0, next: self.calendar.following($0)))
+            }
+            .store(in: &subscriptions)
+
+        calendar.$current
+            .map(\.?.key)
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.alerts.withdraw(.ending) }
+            .store(in: &subscriptions)
+
         calendar.$meetings
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.alerts.update(meetings: $0) }
@@ -276,11 +290,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var mostUrgent: UrgentItem? {
-        if !calendar.meetings.isEmpty { return .meeting }
+        if !calendar.meetings.isEmpty || isMeetingEnding { return .meeting }
         if let job = jobs.shown.first(where: { $0.state == .needsYou }) { return .job(job.id) }
         if let session = timers.session, session.isUrgent(at: .now) { return .timer }
         if let job = jobs.shown.last(where: { $0.isUrgent(at: .now) }) { return .job(job.id) }
         return sports.recentMoments.max { $0.value.at < $1.value.at }.map { .game($0.key) }
+    }
+
+    private var isMeetingEnding: Bool {
+        guard let current = calendar.current, current.start <= .now else { return false }
+        return current.finish.timeIntervalSinceNow <= MeetingCalendar.endingLead
     }
 
     private func updateUrgency() {
@@ -439,6 +458,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.presentation.shelfPeeking = true
                 self.setUtility(.shelf)
             },
+            showAgenda: { [weak self] day, event in
+                guard let self else { return }
+                self.presentation.agendaDay = day
+                self.presentation.openEvent = event
+                // From an alert, the island opens around the pointer.
+                self.dashboardOpen = true
+                self.setUtility(.agenda)
+                self.syncPanel()
+            },
             setCatchUpGame: { [weak self] id in
                 guard let self, self.presentation.layout.mode == .dashboard,
                       self.presentation.catchUpGameID != id else { return }
@@ -496,6 +524,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presentation.timerSetupOpen = false
         presentation.catchUpGameID = nil
         presentation.utility = nil
+        presentation.openEvent = nil
         presentation.shelfPeeking = false
         presentation.pinned = false
         presentation.shelfReceiving = false
@@ -507,6 +536,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard presentation.utility != tool else { return }
         if presentation.utility == .mirror { mirror.close() }
         presentation.utility = tool
+        if tool != .agenda { presentation.openEvent = nil }
         leftShelfAt = nil
         if tool != .shelf { presentation.shelfPeeking = false }
         if tool == .mirror { mirror.open() }
@@ -725,8 +755,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Everything besides music and games, most important first.
     private var otherItems: [CompactItem] {
         var ranked: [(item: CompactItem, rank: Int)] = []
-        if let job = jobs.foremost { ranked.append((.job, job.state == .needsYou ? 0 : (job.finished ? 3 : 5))) }
-        if !calendar.meetings.isEmpty { ranked.append((.meeting, 1)) }
+        if let job = jobs.foremost { ranked.append((.job, job.state == .needsYou ? 0 : (job.finished ? 3 : 6))) }
+        if !calendar.rows.isEmpty { ranked.append((.meeting, !calendar.meetings.isEmpty || isMeetingEnding ? 1 : 5)) }
         if let session = timers.session { ranked.append((.timer(paused: session.paused), session.finished ? 2 : 4)) }
         return ranked.sorted { $0.rank < $1.rank }.map(\.item)
     }
@@ -818,7 +848,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func dashboardSize(available: CGFloat, hasMusic: Bool) -> (CGFloat, CGFloat) {
         let spacing = IslandPresentation.sectionSpacing
         if presentation.utility == .mirror {
-            let meetings = calendar.meetings.count
+            let meetings = calendar.rows.count
             let meetingHeight = meetings == 0 ? 0 : IslandPresentation.jobsHeight(meetings) + spacing
             return (0, meetingHeight + IslandPresentation.mirrorHeight + IslandPresentation.controlsHeight
                 + IslandPresentation.bottomPadding + spacing)
@@ -834,9 +864,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let timerHeight = presentation.timerSetupOpen ? IslandPresentation.timerSetupHeight
             : (timers.session == nil ? 0 : IslandPresentation.activityHeight)
         let calendarHeight = if presentation.utility == .agenda {
-            IslandPresentation.agendaHeight(calendar.hasAccess ? calendar.agenda.count : 1)
-        } else if !calendar.meetings.isEmpty {
-            IslandPresentation.jobsHeight(calendar.meetings.count)
+            CalendarPane.height(calendar, day: presentation.agendaDay, openEvent: presentation.openEvent)
+        } else if !calendar.rows.isEmpty {
+            IslandPresentation.jobsHeight(calendar.rows.count)
         } else {
             calendar.next == nil ? 0 : IslandPresentation.nextGameHeight
         }
