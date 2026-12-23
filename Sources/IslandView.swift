@@ -153,12 +153,22 @@ final class IslandPresentation: ObservableObject {
 /// Something the compact island can show beside the camera.
 enum CompactItem: Hashable {
     case music, game(SportsGame.ID), job, meeting, timer(paused: Bool)
+    /// Shown for a moment in place of the right side.
+    case level, device(wide: Bool)
 
     static let endButtonWidth: CGFloat = 24
 
     var isTimer: Bool {
         if case .timer = self { return true }
         return false
+    }
+
+    var isLevel: Bool { self == .level }
+
+    /// These can tighten up to clear the menu bar icon.
+    var isFlexible: Bool {
+        if case .game = self { return true }
+        return isLevel
     }
 
     /// Pausing changes a timer's width but not its identity.
@@ -170,6 +180,8 @@ enum CompactItem: Hashable {
         case .game: 110
         case .job: 94
         case .meeting: 62
+        case .level: 104
+        case .device(let wide): wide ? 94 : 62
         case .timer(let paused): 62 + (paused ? Self.endButtonWidth : 0)
         }
     }
@@ -185,6 +197,7 @@ struct IslandView: View {
     let clipboard: ClipboardHistory
     @ObservedObject var mirror: IslandMirror
     @ObservedObject var alerts: AlertCenter
+    @ObservedObject var glances: SystemGlances
     @ObservedObject var presentation: IslandPresentation
     let openSettings: () -> Void
     let openSports: () -> Void
@@ -265,6 +278,12 @@ struct IslandView: View {
         VStack(spacing: 0) {
             if layout.mode == .dashboard {
                 HStack {
+                    if glances.showing == .level {
+                        LevelGauge(level: glances.level)
+                            .frame(width: CompactItem.level.width)
+                            .padding(.leading, IslandPresentation.contentInset)
+                            .transition(.opacity)
+                    }
                     Spacer()
                     // Mirror already stays open until it's closed.
                     if presentation.utility != .mirror {
@@ -275,10 +294,11 @@ struct IslandView: View {
                     }
                 }
                 .frame(height: layout.barHeight)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: glances.showing)
             } else {
                 compactBar
             }
-            if idle && compactMode {
+            if idle && compactMode && layout.trailing.isEmpty {
                 Capsule().fill(.white.opacity(0.24))
                     .frame(width: 18, height: 2)
                     .frame(height: 5)
@@ -357,7 +377,10 @@ struct IslandView: View {
             HStack(spacing: IslandPresentation.itemSpacing) {
                 Spacer(minLength: 0)
                 ForEach(layout.leading, id: \.slot) { item in
-                    compactItem(item).frame(width: item.width).transition(.opacity)
+                    // In an alert, a level lines up with the content below it.
+                    compactItem(item)
+                        .frame(width: item.isLevel ? layout.leadingWing - IslandPresentation.contentInset : item.width)
+                        .transition(.opacity)
                 }
             }
             .frame(width: layout.leadingWing)
@@ -368,8 +391,8 @@ struct IslandView: View {
 
             HStack(spacing: IslandPresentation.itemSpacing) {
                 ForEach(layout.trailing, id: \.slot) { item in
-                    // A score gives up space first, to clear the menu bar icon.
-                    if case .game = item {
+                    // A score or level gives up space first, to clear the menu bar icon.
+                    if item.isFlexible {
                         compactItem(item).frame(maxWidth: .infinity).transition(.opacity)
                     } else {
                         compactItem(item).frame(width: item.width).transition(.opacity)
@@ -405,6 +428,14 @@ struct IslandView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(game.matchup), \(game.score)")
             }
+        case .level:
+            // Keeps the line clear of the bar's rounded corner.
+            LevelGauge(level: glances.level).padding(.trailing, compactMode ? 9 : 0)
+        case .device:
+            let device = glances.device
+            compactBadge(device.icon, device.text, color: device.isLow ? IslandStyle.live : IslandStyle.text)
+                .lineLimit(1)
+                .accessibilityLabel(device.label)
         case .job:
             if let job = jobs.foremost {
                 TimelineView(.periodic(from: .now, by: 1)) { context in

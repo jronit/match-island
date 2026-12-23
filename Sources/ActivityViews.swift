@@ -196,3 +196,33 @@ struct NextGameRow: View {
         .accessibilityHint("Shows more about the game")
     }
 }
+
+/// An icon and a line for the volume or brightness.
+struct LevelGauge: View {
+    let level: SystemLevel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 8) {
+            // The speaker's waves grow to the right, so the icon keeps its left edge.
+            Image(systemName: level.icon)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 20, alignment: level.kind == .volume ? .leading : .center)
+            GeometryReader { track in
+                Capsule().fill(IslandStyle.text.opacity(0.22))
+                    .overlay(alignment: .leading) {
+                        // Slides in from the left, so a low level keeps its round end.
+                        Capsule().fill(level.isSilent ? IslandStyle.muted : IslandStyle.text)
+                            .offset(x: -track.size.width * (1 - level.value))
+                    }
+                    .clipShape(Capsule())
+            }
+            .frame(height: 4)
+        }
+        .foregroundStyle(level.isSilent ? IslandStyle.muted : IslandStyle.text)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: level)
+        .id(level.kind)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(level.label)
+    }
+}

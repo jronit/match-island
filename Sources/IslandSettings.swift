@@ -5,6 +5,8 @@ struct IslandSettings: View {
     @ObservedObject var sports: LiveSports
     @ObservedObject var calendar: MeetingCalendar
     let clipboard: ClipboardHistory
+    let keys: SystemKeys
+    let glances: SystemGlances
     @ObservedObject var presentation: IslandPresentation
     let setVisibility: (Bool) -> Void
     let quit: () -> Void
@@ -40,7 +42,7 @@ struct IslandSettings: View {
             case .following:
                 FollowingPage(sports: sports, directory: directory, path: $presentation.followingPath)
             case .general:
-                GeneralPage(calendar: calendar, clipboard: clipboard, presentation: presentation,
+                GeneralPage(calendar: calendar, clipboard: clipboard, keys: keys, glances: glances, presentation: presentation,
                             setVisibility: setVisibility, quit: quit)
             case .alerts: ScoreAlertsPage(sports: sports)
             }
@@ -66,6 +68,8 @@ struct IslandSettings: View {
 private struct GeneralPage: View {
     @ObservedObject var calendar: MeetingCalendar
     @ObservedObject var clipboard: ClipboardHistory
+    @ObservedObject var keys: SystemKeys
+    @ObservedObject var glances: SystemGlances
     @ObservedObject var presentation: IslandPresentation
     let setVisibility: (Bool) -> Void
     let quit: () -> Void
@@ -114,6 +118,19 @@ private struct GeneralPage: View {
                 }
             }
             Section {
+                if keys.allowed {
+                    Toggle(isOn: Binding(get: { keys.enabled }, set: keys.setEnabled)) { keysLabel }
+                } else {
+                    LabeledContent {
+                        Button("Allow Access…", action: keys.requestAccess)
+                    } label: { keysLabel }
+                }
+                Toggle(isOn: Binding(get: { glances.showsDevices }, set: glances.setShowsDevices)) {
+                    Text("Headphones and Battery")
+                    Text("Show wireless headphones when they connect, and this Mac’s battery at 20% and 10%.")
+                }
+            }
+            Section {
                 HStack {
                     Button("Reveal in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
@@ -131,6 +148,12 @@ private struct GeneralPage: View {
             loginStatus = SMAppService.mainApp.status
             calendar.refresh()
         }
+    }
+
+    @ViewBuilder private var keysLabel: some View {
+        Text("Volume and Brightness")
+        Text(keys.allowed ? "Show them in the island instead of the macOS pop-up."
+             : "Show them in the island instead of the macOS pop-up. Needs Accessibility access to handle those keys.")
     }
 
     @ViewBuilder private var meetingLabel: some View {

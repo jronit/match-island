@@ -45,6 +45,14 @@ Sports uses ESPN's public scoreboard and team directory. The initial catalog cov
 
 To use Spotify, play a track in the desktop app and allow the macOS Automation prompt. The compact island shows the album cover, small bars that move while music plays, and a play/pause button. The bars, progress, and the soft light behind the open player take their color from the cover. Hover for the full playback controls. Click the artwork or track name to open Spotify. If you initially deny access, enable Spotify for Match Island in System Settings → Privacy & Security → Automation and choose **Retry Spotify Access** from the Match Island menu.
 
+## Volume, brightness, headphones, and battery
+
+The volume, mute, and brightness keys show a small level beside the camera instead of the macOS pop-up. It takes the place of the score for a moment, or sits in the top row while the island is open. Click **Allow Access…** beside **Settings → General → Volume and Brightness** and turn on Match Island under Accessibility. The app uses that access only to handle these keys; it never sees typing. Hold Shift and Option for smaller steps.
+
+The keys work the usual macOS way while the island is hidden, and for speakers or displays the app can’t adjust. Brightness relies on a private macOS framework, so an update could break it. If that framework is missing, those keys go back to macOS. Each local build counts as a new app to macOS, so after rebuilding you may need to remove Match Island from the Accessibility list and allow it again.
+
+When wireless headphones connect, the bar briefly shows them with their battery, if macOS reports it. For earbuds, that’s the lower of the two. It also shows this Mac’s battery when it drops to 20% and 10%. These wait until any alert or the open island closes. Turn them off with **Headphones and Battery** in **General**.
+
 ## Shelf
 
 Rest the pointer on the tray icon to peek at the Shelf. It closes when you move off it, unless you click something in it. Click the icon to keep the Shelf open, and again to close it. Drag files, links, or text to the island to keep them there, then drag them out wherever you need them. Click to select, Command-click to add or remove one, and Shift-click for a range. Drag sideways to select across, or drag down to take files out. Dragging a selected file takes the whole selection.

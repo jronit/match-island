@@ -85,6 +85,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private let mirror = IslandMirror()
     private let alerts = AlertCenter()
+    private let glances = SystemGlances()
+    private let keys = SystemKeys()
+    private lazy var devices = DeviceMonitor { [weak self] status in
+        guard let self, self.presentation.isVisible else { return }
+        self.glances.show(status)
+    }
     private let presentation = IslandPresentation()
     private var panel: IslandPanel?
     private var statusItem: NSStatusItem?
@@ -160,6 +166,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.syncPanel()
             }
             .store(in: &subscriptions)
+
+        glances.$showing
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncPanel() }
+            .store(in: &subscriptions)
+        keys.canShow = { [weak self] in self?.presentation.isVisible == true }
+        keys.changed = { [weak self] in self?.glances.show($0) }
+        keys.start()
+        devices.start()
 
         connectAlerts()
         jobs.listen()
@@ -357,7 +373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.toolbarStyle = .unified
             window.appearance = NSAppearance(named: .darkAqua)
             let host = NSHostingView(rootView: IslandSettings(
-                sports: sports, calendar: calendar, clipboard: clipboard, presentation: presentation,
+                sports: sports, calendar: calendar, clipboard: clipboard, keys: keys, glances: glances, presentation: presentation,
                 setVisibility: { [weak self] visible in self?.setVisibility(visible) },
                 quit: { NSApp.terminate(nil) }
             ))
@@ -406,7 +422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let host = IslandHost(rootView: IslandView(
             spotify: spotify, sports: sports, calendar: calendar, timers: timers, jobs: jobs,
-            shelf: shelf, clipboard: clipboard, mirror: mirror, alerts: alerts, presentation: presentation,
+            shelf: shelf, clipboard: clipboard, mirror: mirror, alerts: alerts, glances: glances, presentation: presentation,
             openSettings: { [weak self] in self?.showSettings() },
             openSports: { [weak self] in self?.showSports() },
             openGame: { [weak self] game, page in self?.showGame(game, page: page) },
@@ -541,6 +557,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let wantsDashboard = dashboard
             ? insideDashboard || besideDashboard || previousDashboardFrame != nil
             : triggerArea.contains(pointer) && !overMusic && !overTimer && !resting
+                // The bar can grow beneath a resting pointer while a level shows.
+                && glances.showing == nil
                 && !closedUnderPointer && !(layout.mode == .alert && layout.alertCloseFrame.contains(pointer))
         if closedUnderPointer, layout.mode != .compact || !layout.frame.contains(pointer) { closedUnderPointer = false }
         let now = ProcessInfo.processInfo.systemUptime
@@ -603,6 +621,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             closeDashboardOptions()
             presentation.lifted = nil
             alerts.reset()
+            glances.reset()
             jobsWereShown = false
             pointerWantsDashboard = false
             return
@@ -629,6 +648,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let mode: IslandPresentation.Mode = showsDashboard ? .dashboard : (alerts.current == nil ? .compact : .alert)
 
+        glances.barIsFree = mode == .compact
         guard let layout = panelLayout(for: mode) else { return }
         let visible = panel.isVisible
         let previousLayout = presentation.layout
@@ -715,16 +735,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let hasMusic = spotify.track != nil
         let items = compactItems
-        // A score can tighten up to clear the menu bar icon; nothing else can.
-        let reserved = items.trailing.reduce(IslandPresentation.width(of: items.trailing)) { width, item in
-            if case .game = item { return width - 21 }
-            return width
-        }
+        // A level or device borrows the right side, or the music's side of an alert.
+        let glance = glances.showing
+        let trailing = glance.map { [$0] } ?? items.trailing
+        // A score or level can tighten up to clear the menu bar icon; nothing else can.
+        let reserved = trailing.reduce(IslandPresentation.width(of: trailing)) { $0 - ($1.isFlexible ? 21 : 0) }
         let leadingWing: CGFloat
         let trailingWing: CGFloat
         if mode == .compact {
             leadingWing = IslandPresentation.wingWidth(items.leading, margin: 20)
-            trailingWing = IslandPresentation.wingWidth(items.trailing, margin: 14)
+            // Never narrower than usual, so a busy bar holds still.
+            trailingWing = max(IslandPresentation.wingWidth(trailing, margin: 14),
+                               IslandPresentation.wingWidth(items.trailing, margin: 14))
         } else {
             // Alerts carry one message, so the bar's score and badges step aside and both wings match.
             let panelWidth = mode == .dashboard ? IslandPresentation.dashboardWidth : IslandPresentation.alertWidth
@@ -762,7 +784,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let available = top - screen.visibleFrame.minY - barHeight - 12
             (sportsHeight, contentHeight) = dashboardSize(available: available, hasMusic: hasMusic)
         }
-        let grip: CGFloat = mode == .compact && items.leading.isEmpty && items.trailing.isEmpty ? 5 : 0
+        let grip: CGFloat = mode == .compact && items.leading.isEmpty && trailing.isEmpty ? 5 : 0
         let height = barHeight + contentHeight + grip
         return IslandPresentation.Layout(
             mode: mode, frame: CGRect(x: x, y: top - height, width: width, height: height),
@@ -770,8 +792,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             barHeight: barHeight, scoreEdgeInset: scoreEdgeInset,
             sportsHeight: sportsHeight, contentHeight: contentHeight,
             // An alert carries one message, so only the music controls stay beside it.
-            leading: mode == .compact ? items.leading : (hasMusic ? [.music] : []),
-            trailing: mode == .compact ? items.trailing : []
+            leading: mode == .compact ? items.leading : (glance == .level ? [.level] : (hasMusic ? [.music] : [])),
+            trailing: mode == .compact ? trailing : []
         )
     }
 
