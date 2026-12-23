@@ -47,11 +47,15 @@ To use Spotify, play a track in the desktop app and allow the macOS Automation p
 
 ## Meetings
 
-Click the calendar in the open island, or go to **Settings → Meetings**, and choose **Connect Calendar**. It reads the accounts in the Mac’s Calendar app, so add Google or Outlook there first.
+Click the calendar in the open island, or go to **Settings → Meetings**, and choose **Connect Calendar**. It reads the calendars on your Mac. For Google or Outlook, choose **Add Account…** on that page, sign in, and turn on Calendars for the account. Its calendars then appear in the list, where you can turn each one on or off.
 
-The calendar has one place in the open island, right below Spotify unless something more urgent goes first. It shows your next event today, or a meeting that’s about to start. Click the calendar button to expand it into the day, and again to close it. The strip across the top shows the whole day as blocks, with a marker for now, and the list below shows what’s left, including free time of 30 minutes or more. Switch to **Tomorrow** to look ahead, or click **Open Calendar** for the Calendar app.
+The **Join** button finds the meeting link wherever it’s written in the event and names the service: Zoom, Google Meet, Teams, Webex, FaceTime, Slack, Discord, GoTo, RingCentral, Whereby, Chime, or Jitsi. Any other link in the event’s URL or location gets **Open Link**.
 
-Click any event for its details: who’s invited and their replies, the notes without the dial-in instructions, and buttons for linked documents. From there you can copy the join link, get directions to an address, or choose **Open in Calendar**. macOS doesn’t let apps answer invitations, so do that in Calendar. Five minutes before a meeting, a countdown appears beside the camera. The island opens one minute before, and again at the start if you haven’t joined. Meetings that overlap each get their own row. Once you join, the small bar shows how much time is left, and the island opens five minutes before the end to say what’s next. A meeting without a link counts as joined when it starts. If you don’t join one that has a link, it stays for up to 15 minutes. The island only knows you’ve joined if you use its **Join** button.
+The calendar has one place in the open island, right below Spotify unless something more urgent goes first. It shows your next event today, or a meeting that’s about to start. Click the calendar button to expand it into the day, and again to close it. The strip across the top shows the whole day as blocks, with a marker for now, and the list below shows what’s left, including free time of 30 minutes or more. Switch to **Tomorrow** to look ahead, or click **Open Calendar** for the Calendar app. To use Google Calendar in your browser instead, change **Open Events In** in **Settings → Meetings**; events from iCloud or Exchange still open in the Calendar app.
+
+Changes made in the Calendar app appear right away. For events added online, the island asks your Mac to check its accounts every minute and whenever you open the island, but macOS decides when to fetch them.
+
+Click any event to unfold its details right below it, and again to fold them: who’s invited and their replies, the notes without the dial-in instructions, and buttons for linked documents. From there you can copy the join link, get directions to an address, or choose **Open in Calendar**. macOS doesn’t let apps answer invitations, so do that in Calendar. Five minutes before a meeting, a countdown appears beside the camera. The island opens one minute before, and again at the start if you haven’t joined. Meetings that overlap each get their own row. Once you join, the small bar shows how much time is left, and the island opens five minutes before the end to say what’s next. A meeting without a link counts as joined when it starts. If you don’t join one that has a link, it stays for up to 15 minutes. The island only knows you’ve joined if you use its **Join** button.
 
 **Join** looks for the meeting’s link in the event’s URL, location, and notes, including links rewritten by Outlook and other mail filters. Zoom and Teams links open in their apps when installed, and everything else opens in your browser. **Open Link** means the event only has some other web link.
 
@@ -63,7 +67,11 @@ The volume, mute, and brightness keys show a small level beside the camera inste
 
 The keys work the usual macOS way while the island is hidden, and for speakers or displays the app can’t adjust. Brightness relies on a private macOS framework, so an update could break it. If that framework is missing, those keys go back to macOS. `build.sh` signs the app so macOS recognizes it by its identifier, which keeps permissions after a rebuild. Another program on your Mac could claim that identifier and get the same access, so sign with a real certificate before sharing the app.
 
-When wireless headphones connect, the bar briefly shows them with their battery, if macOS reports it. For earbuds, that’s the lower of the two. It also shows this Mac’s battery when it drops to 20% and 10%. These wait until any alert or the open island closes. Turn them off with **Headphones and Battery** in **General**.
+Volume changes made on headphones, or anywhere else on the Mac, show the same way.
+
+When wireless headphones connect, the bar shows them beside the camera for a few seconds, with their battery if macOS reports it. For earbuds, that’s the lower of the two. It does the same for this Mac’s battery at 20% and 10%. These wait until any alert or the open island closes.
+
+The open island keeps every battery on one line of small rings: headphones while they’re connected, their case when macOS reports it, and this Mac or a Bluetooth mouse, keyboard, or trackpad from 20% down. Left and right earbuds share a ring unless they’re at least 10% apart. Rings are white, and red at 20% or below. With more than four, the lowest four show. Rest the pointer on one for its name, or click the × at the end of the line to hide them until they reconnect or charge. Turn all of this off with **Headphones and Battery** in **General**.
 
 ## Shelf
 

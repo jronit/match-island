@@ -465,6 +465,11 @@ private struct ShelfItems: View {
         }
         // Lines up the last word, rather than its hover area, with the content below.
         .padding(.trailing, -8)
+        // Clicking the bar's empty space lets go of the selection, as clicking off the Shelf does.
+        .background {
+            Color.clear.contentShape(Rectangle())
+                .onTapGesture { shelf.select([]) }
+        }
     }
 
     @ViewBuilder private var formats: some View {

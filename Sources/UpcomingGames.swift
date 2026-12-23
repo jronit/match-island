@@ -60,11 +60,36 @@ final class UpcomingGames {
     private var lineupChecks: [SportsGame.ID: Date] = [:]
     /// Saved, so reopening the app doesn't repeat an alert.
     private var announced: [String]
+    /// The card that was closed today, and the game it showed. A closed card comes back the next morning.
+    @Published private(set) var closed: SportsGame?
+    private static let closedKey = "sports.closedNext"
+    private var closedAt: [SportsGame.ID: Date]
 
     init(sports: LiveSports, defaults: UserDefaults) {
         self.sports = sports
         self.defaults = defaults
         announced = defaults.stringArray(forKey: Self.announcedKey) ?? []
+        closedAt = (defaults.dictionary(forKey: Self.closedKey) as? [String: Date] ?? [:])
+            .filter { Calendar.current.isDateInToday($0.value) }
+    }
+
+    /// Closes the card for today. Its alerts still come.
+    func dismissNext(_ game: SportsGame) {
+        closedAt[game.id] = .now
+        save()
+        update(at: .now)
+    }
+
+    /// Brings a closed card back now.
+    func reopenClosed() {
+        guard let closed else { return }
+        closedAt[closed.id] = nil
+        save()
+        update(at: .now)
+    }
+
+    private func save() {
+        defaults.set(closedAt, forKey: Self.closedKey)
     }
 
     /// Reloads schedules now and every half hour.
@@ -107,8 +132,13 @@ final class UpcomingGames {
         let games = upcoming(at: now)
         let chosen = games.filter { isChosen($0) }
         let soon = chosen.first { $0.startsAt.timeIntervalSince(now) < 2 * 86_400 }
-        let next = soon ?? games.first { $0.startsAt.timeIntervalSince(now) < 7 * 86_400 }
+        let candidate = soon ?? games.first { $0.startsAt.timeIntervalSince(now) < 7 * 86_400 }
+        // A closed card stays closed rather than handing its place to the next game.
+        let isClosed = candidate.map { closedAt[$0.id].map(Calendar.current.isDateInToday) == true } ?? false
+        let next = isClosed ? nil : candidate
         if self.next != next { self.next = next }
+        let closedGame = isClosed ? candidate : nil
+        if closed != closedGame { closed = closedGame }
         guard sports.preferences.pregameAlerts else { return }
         for game in chosen where !game.timeUnknown {
             let wait = game.startsAt.timeIntervalSince(now)

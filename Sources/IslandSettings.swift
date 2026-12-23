@@ -119,7 +119,7 @@ private struct GeneralPage: View {
                 }
                 Toggle(isOn: Binding(get: { glances.showsDevices }, set: glances.setShowsDevices)) {
                     Text("Headphones and Battery")
-                    Text("Show wireless headphones when they connect, and this Mac’s battery at 20% and 10%.")
+                    Text("Show wireless headphones while they’re connected, and this Mac, a mouse, or a keyboard once it’s down to 20%.")
                 }
             }
             Section {
@@ -196,6 +196,22 @@ private struct MeetingsPage: View {
                         Text("Count Down to Every Event")
                         Text("Include events with no link or guests, such as appointments. They’re always in today’s schedule.")
                     }
+                    Picker(selection: Binding(get: { calendar.opensGoogle }, set: calendar.setOpensGoogle)) {
+                        Text("Calendar App").tag(false)
+                        Text("Google Calendar").tag(true)
+                    } label: {
+                        Text("Open Events In")
+                        Text("Google Calendar opens in your browser, on the event’s day.")
+                    }
+                    .pickerStyle(.menu)
+                }
+                Section {
+                    LabeledContent {
+                        Button("Add Account…", action: calendar.addAccount)
+                    } label: {
+                        Text("Google, Outlook, and Others")
+                        Text("Add the account to your Mac and turn on Calendars for it. Its calendars then appear below.")
+                    }
                 }
                 ForEach(accounts, id: \.name) { account in
                     Section(account.name.isEmpty ? "Calendars" : account.name) {
@@ -218,7 +234,7 @@ private struct MeetingsPage: View {
 
     @ViewBuilder private var label: some View {
         Text("Show Meetings")
-        Text("Uses the accounts in the Mac’s Calendar app, including Google and Outlook if you’ve added them there.")
+        Text("Uses the calendars on your Mac, from any account you’ve added.")
     }
 }
 

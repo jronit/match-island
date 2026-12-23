@@ -181,6 +181,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         keys.changed = { [weak self] in self?.glances.show($0) }
         keys.start()
         devices.start()
+        devices.objectWillChange
+            .merge(with: glances.$showsDevices.map { _ in })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.syncPanel() }
+            .store(in: &subscriptions)
 
         connectAlerts()
         jobs.listen()
@@ -443,7 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let host = IslandHost(rootView: IslandView(
             spotify: spotify, sports: sports, calendar: calendar, timers: timers, jobs: jobs,
-            shelf: shelf, clipboard: clipboard, mirror: mirror, alerts: alerts, glances: glances, presentation: presentation,
+            shelf: shelf, clipboard: clipboard, mirror: mirror, alerts: alerts, glances: glances, devices: devices, presentation: presentation,
             openSettings: { [weak self] in self?.showSettings() },
             openSports: { [weak self] in self?.showSports() },
             openGame: { [weak self] game, page in self?.showGame(game, page: page) },
@@ -452,20 +457,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.presentation.timerSetupOpen = open
                 self?.syncPanel()
             },
-            setUtility: { [weak self] tool in self?.setUtility(tool) },
+            setUtility: { [weak self] tool in self?.animateContents { $0.setUtility(tool) } },
             peekShelf: { [weak self] in
                 guard let self, self.presentation.layout.mode == .dashboard, self.presentation.utility == nil else { return }
                 self.presentation.shelfPeeking = true
                 self.setUtility(.shelf)
             },
-            showAgenda: { [weak self] day, event in
-                guard let self else { return }
-                self.presentation.agendaDay = day
-                self.presentation.openEvent = event
-                // From an alert, the island opens around the pointer.
-                self.dashboardOpen = true
-                self.setUtility(.agenda)
-                self.syncPanel()
+            showDay: { [weak self] day in
+                self?.animateContents { island in
+                    // The unfolded event stays that way when the day fills in around it.
+                    if island.presentation.utility == .agenda, island.presentation.agendaDay != day { island.presentation.openEvent = nil }
+                    island.presentation.agendaDay = day
+                    island.openFromAlert()
+                    island.presentation.shelfPeeking = false
+                    island.setUtility(.agenda)
+                    island.syncPanel()
+                }
+            },
+            toggleEvent: { [weak self] key in
+                self?.animateContents { island in
+                    island.presentation.openEvent = island.presentation.openEvent == key ? nil : key
+                    island.openFromAlert()
+                    island.syncPanel()
+                }
             },
             setCatchUpGame: { [weak self] id in
                 guard let self, self.presentation.layout.mode == .dashboard,
@@ -476,6 +490,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             togglePowerOptions: { [weak self] in
                 self?.presentation.powerOptionsOpen.toggle()
                 self?.syncPanel()
+            },
+            toggleHidden: { [weak self] in
+                self?.animateContents { app in
+                    app.presentation.hiddenOpen.toggle()
+                    app.syncPanel()
+                }
             },
             dismissAlert: { [weak self] in
                 guard let self else { return }
@@ -494,10 +514,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ))
         host.shelfDragChanged = { [weak self] active in self?.updateShelfDrag(active) }
         host.receiveShelfContent = { [weak self] content in self?.shelf.add(content) }
-        // Using the Shelf keeps it open.
+        // Using the Shelf keeps it open. A click anywhere else in the island lets go of its selection.
         panel.mousePressed = { [weak self] in
-            guard let self, self.isOverShelf(self.pointerLocation()) else { return }
-            self.presentation.shelfPeeking = false
+            guard let self else { return }
+            if self.isOverShelf(self.pointerLocation()) {
+                self.presentation.shelfPeeking = false
+            } else {
+                self.openShelf.select([])
+            }
         }
         host.registerForDraggedTypes(IslandShelf.pasteboardTypes)
         host.sizingOptions = []
@@ -521,6 +545,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func closeDashboardOptions() {
         presentation.powerOptionsOpen = false
+        presentation.hiddenOpen = false
         presentation.timerSetupOpen = false
         presentation.catchUpGameID = nil
         presentation.utility = nil
@@ -532,11 +557,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         previousDashboardFrame = nil
     }
 
+    /// Moves what's inside the island together with its edge. Otherwise rows jump to their new places while it's still growing.
+    private func animateContents(_ change: (AppDelegate) -> Void) {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(reduceMotion ? nil : IslandPresentation.motion) { change(self) }
+    }
+
+    /// The island opens around the pointer, which is already on the alert.
+    private func openFromAlert() {
+        if presentation.layout.mode == .alert { dashboardOpen = true }
+    }
+
     private func setUtility(_ tool: IslandPresentation.Utility?) {
         guard presentation.utility != tool else { return }
         if presentation.utility == .mirror { mirror.close() }
         presentation.utility = tool
-        if tool != .agenda { presentation.openEvent = nil }
+        if tool != .agenda {
+            presentation.openEvent = nil
+            presentation.agendaDay = .today
+        }
         leftShelfAt = nil
         if tool != .shelf { presentation.shelfPeeking = false }
         if tool == .mirror { mirror.open() }
@@ -703,6 +742,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let animated = animate && visible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             if mode != previousLayout.mode {
                 pointerChangedAt = ProcessInfo.processInfo.systemUptime
+                if mode == .dashboard {
+                    calendar.sync(after: 10)
+                    devices.refresh(after: 20)
+                }
             }
             // Closing a row can move the controls above a stationary pointer.
             // Keep its old hover area until the pointer reaches the new panel or leaves.
@@ -847,9 +890,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func dashboardSize(available: CGFloat, hasMusic: Bool) -> (CGFloat, CGFloat) {
         let spacing = IslandPresentation.sectionSpacing
+        let calendarHeight = CalendarPane.height(calendar, isOpen: presentation.utility == .agenda, day: presentation.agendaDay,
+                                                 expanded: presentation.openEvent)
         if presentation.utility == .mirror {
-            let meetings = calendar.rows.count
-            let meetingHeight = meetings == 0 ? 0 : IslandPresentation.jobsHeight(meetings) + spacing
+            let meetingHeight = calendar.rows.isEmpty ? 0 : calendarHeight + spacing
             return (0, meetingHeight + IslandPresentation.mirrorHeight + IslandPresentation.controlsHeight
                 + IslandPresentation.bottomPadding + spacing)
         }
@@ -863,22 +907,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } + IslandPresentation.gameSpacing * CGFloat(max(0, games.count - 1))
         let timerHeight = presentation.timerSetupOpen ? IslandPresentation.timerSetupHeight
             : (timers.session == nil ? 0 : IslandPresentation.activityHeight)
-        let calendarHeight = if presentation.utility == .agenda {
-            CalendarPane.height(calendar, day: presentation.agendaDay, openEvent: presentation.openEvent)
-        } else if !calendar.rows.isEmpty {
-            IslandPresentation.jobsHeight(calendar.rows.count)
-        } else {
-            calendar.next == nil ? 0 : IslandPresentation.nextGameHeight
-        }
+        let hasBatteries = glances.showsDevices && !devices.visible.isEmpty
         let fixedHeight = IslandPresentation.controlsHeight + IslandPresentation.bottomPadding
             + (hasMusic ? IslandPresentation.musicHeight + spacing : 0)
             + (calendarHeight == 0 ? 0 : calendarHeight + spacing)
             + (jobs.shown.isEmpty ? 0 : IslandPresentation.jobsHeight(jobs.visible.count) + spacing)
             + (timerHeight == 0 ? 0 : timerHeight + spacing)
+            + (hasBatteries ? BatteryStrip.height + spacing : 0)
             + (presentation.utility == .shelf ? IslandPresentation.shelfHeight + spacing : 0)
             + (games.isEmpty ? (sports.nextGame == nil ? 0 : IslandPresentation.nextGameHeight + spacing) : spacing)
-        let sportsHeight = min(rows, max(0, available - fixedHeight))
-        return (sportsHeight, fixedHeight + sportsHeight)
+        let hiddenRows = presentation.hiddenOpen ? HiddenItems.all(calendar: calendar, jobs: jobs, sports: sports,
+                                                                  devices: devices, glances: glances).count : 0
+        let sportsHeight = min(rows, max(0, available - fixedHeight - IslandPresentation.hiddenListHeight(hiddenRows)))
+        return (sportsHeight, fixedHeight + IslandPresentation.hiddenListHeight(hiddenRows) + sportsHeight)
     }
 
 }

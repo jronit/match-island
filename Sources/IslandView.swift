@@ -56,6 +56,7 @@ final class IslandPresentation: ObservableObject {
 
     static let visibilityKey = "island.visible"
     static let transitionDuration = 0.3
+    static let motion = Animation.timingCurve(0.22, 1, 0.36, 1, duration: transitionDuration)
     nonisolated static let musicControlsWidth: CGFloat = 78
     nonisolated static let musicWingWidth: CGFloat = 108
     nonisolated static let itemSpacing: CGFloat = 10
@@ -78,10 +79,12 @@ final class IslandPresentation: ObservableObject {
     @Published var catchUpGameID: SportsGame.ID?
     @Published var utility: Utility?
     @Published var agendaDay = AgendaDay.today
-    /// The event whose details are open in the calendar.
+    /// The event whose details are unfolded in the calendar.
     @Published var openEvent: String?
     /// Keeps the dashboard open after the pointer leaves.
     @Published var pinned = false
+    /// The list of closed things is open beneath the controls.
+    @Published var hiddenOpen = false
     /// The Shelf was opened by hovering, so it closes when the pointer moves off it.
     @Published var shelfPeeking = false
     @Published var showsClipboard = false
@@ -102,7 +105,7 @@ final class IslandPresentation: ObservableObject {
     }
 
     func updateLayout(_ layout: Layout, animated: Bool) {
-        animation = animated ? .timingCurve(0.22, 1, 0.36, 1, duration: Self.transitionDuration) : nil
+        animation = animated ? Self.motion : nil
         self.layout = layout
     }
 
@@ -121,6 +124,13 @@ final class IslandPresentation: ObservableObject {
     static let gameHeight: CGFloat = 42
     static let playHeight: CGFloat = 22
     static let nextGameHeight: CGFloat = 22
+    static let hiddenRowHeight: CGFloat = 22
+    static let hiddenSpacing: CGFloat = 6
+
+    /// The list beneath the controls: its rows, with room above for the rule.
+    static func hiddenListHeight(_ count: Int) -> CGFloat {
+        count == 0 ? 0 : CGFloat(count) * hiddenRowHeight + CGFloat(count - 1) * hiddenSpacing + sectionSpacing
+    }
     static let gameSpacing: CGFloat = 17
     static let alertPlaySize: CGFloat = 12
     static let jobDetailSize: CGFloat = 11
@@ -201,6 +211,7 @@ struct IslandView: View {
     @ObservedObject var mirror: IslandMirror
     @ObservedObject var alerts: AlertCenter
     @ObservedObject var glances: SystemGlances
+    @ObservedObject var devices: DeviceMonitor
     @ObservedObject var presentation: IslandPresentation
     let openSettings: () -> Void
     let openSports: () -> Void
@@ -209,9 +220,12 @@ struct IslandView: View {
     let setTimerSetup: (Bool) -> Void
     let setUtility: (IslandPresentation.Utility?) -> Void
     let peekShelf: () -> Void
-    let showAgenda: (AgendaDay, String?) -> Void
+    let showDay: (AgendaDay) -> Void
+    /// Unfolds an event's details in the calendar, or folds them.
+    let toggleEvent: (String) -> Void
     let setCatchUpGame: (SportsGame.ID?) -> Void
     let togglePowerOptions: () -> Void
+    let toggleHidden: () -> Void
     let dismissAlert: () -> Void
     let endTimer: () -> Void
     let hideIsland: () -> Void
@@ -228,7 +242,7 @@ struct IslandView: View {
             && jobs.shown.isEmpty
     }
 
-    private enum DashboardSection { case music, shelf, calendar, jobs, timer, games, nextGame, mirror }
+    private enum DashboardSection { case music, shelf, calendar, jobs, timer, games, nextGame, batteries, mirror }
 
     /// Spotify first, then the item that was urgent on opening, then the usual order.
     private var sections: [DashboardSection] {
@@ -252,6 +266,7 @@ struct IslandView: View {
             sections.insert(section, at: sections.first == .music ? 1 : 0)
         }
         if sports.expandedGames.isEmpty, sports.nextGame != nil { sections.append(.nextGame) }
+        if glances.showsDevices, !devices.visible.isEmpty { sections.append(.batteries) }
         // Opens right above its icon, so it appears under the pointer and nothing above it moves.
         if presentation.utility == .shelf { sections.append(.shelf) }
         return sections
@@ -326,6 +341,9 @@ struct IslandView: View {
                                 .modifier(SectionRule(visible: section != sections.first && section != .mirror))
                         }
                         controls
+                        if presentation.hiddenOpen, presentation.utility != .mirror, !hiddenItems.isEmpty {
+                            hiddenList
+                        }
                     }
                     .transition(.opacity.combined(with: .offset(y: -5)))
                 }
@@ -560,7 +578,7 @@ struct IslandView: View {
 
     private func meetingRow(_ meeting: UpcomingMeeting) -> some View {
         MeetingRow(meeting: meeting, isCurrent: calendar.current?.key == meeting.key, join: { calendar.join(meeting) },
-                   open: { showAgenda(.today, meeting.key) })
+                   open: { toggleEvent(meeting.key) })
     }
 
     private func timerRow(_ session: TimerSession) -> some View {
@@ -590,21 +608,9 @@ struct IslandView: View {
             ShelfPane(shelf: shelf, clipboard: clipboard, showsClipboard: $presentation.showsClipboard,
                       isReceiving: presentation.shelfReceiving)
         case .calendar:
-            if presentation.utility == .agenda {
-                CalendarPane(calendar: calendar, day: presentation.agendaDay, openEvent: presentation.openEvent, show: showAgenda)
-                    .transition(.opacity)
-            } else if !calendar.rows.isEmpty {
-                VStack(spacing: IslandPresentation.jobSpacing) {
-                    ForEach(calendar.rows, id: \.key) { meeting in
-                        meetingRow(meeting)
-                            .modifier(Highlight(active: isHighlighted(.meeting) && meeting.key == calendar.meeting?.key))
-                            .modifier(Closable(label: "Hide \(meeting.title)") { calendar.hide(meeting) })
-                    }
-                }
-                .transition(.opacity)
-            } else if let event = calendar.next {
-                NextEventRow(event: event) { showAgenda(.today, event.key) }.transition(.opacity)
-            }
+            CalendarPane(calendar: calendar, isOpen: presentation.utility == .agenda, day: presentation.agendaDay,
+                         expanded: presentation.openEvent, highlighted: isHighlighted(.meeting) ? calendar.rows.last?.key : nil,
+                         showDay: showDay, toggle: toggleEvent)
         case .timer:
             if presentation.timerSetupOpen {
                 TimerSetup { kind, minutes in
@@ -617,7 +623,15 @@ struct IslandView: View {
         case .jobs: jobList
         case .games: scoreStack
         case .nextGame:
-            if let game = sports.nextGame { NextGameRow(game: game) { openGame(game, .summary) } }
+            if let game = sports.nextGame {
+                NextGameRow(game: game) { openGame(game, .summary) }
+                    .modifier(Closable(label: "Hide \(game.matchup)", rowHeight: IslandPresentation.nextGameHeight) {
+                        sports.dismissNextGame(game)
+                    })
+            }
+        case .batteries:
+            BatteryStrip(gauges: BatteryItem.gauges(for: devices.visible))
+                .modifier(Closable(label: "Hide batteries", rowHeight: BatteryStrip.height, close: devices.hideVisible))
         case .mirror: MirrorPane(mirror: mirror, close: { setUtility(nil) })
         }
     }
@@ -796,7 +810,7 @@ struct IslandView: View {
                     meetingRow(meeting)
                 }
             }
-        case .ending(let meeting, let next): EndingRow(meeting: meeting, next: next) { showAgenda(.today, next?.key) }
+        case .ending(let meeting, let next): EndingRow(meeting: meeting, next: next) { showDay(.today) }
         case .timer(let session): timerRow(session)
         case .job(let job): jobRow(job, detailLines: 2)
         case .goal(let moment):
@@ -961,15 +975,16 @@ struct IslandView: View {
     /// Tools on the left, app controls on the right.
     private var controls: some View {
         HStack(spacing: 4) {
-            quietIcon(shelf.items.isEmpty ? "tray" : "tray.fill",
-                      label: shelf.items.isEmpty ? "Shelf" : "Shelf, \(shelf.items.count) items",
-                      active: presentation.utility == .shelf) {
+            quietButton(label: shelf.items.isEmpty ? "Shelf" : "Shelf, \(shelf.items.count) items",
+                        active: presentation.utility == .shelf) {
                 shelfHover?.cancel()
                 if presentation.shelfPeeking {
                     presentation.shelfPeeking = false
                 } else {
                     setUtility(presentation.utility == .shelf ? nil : .shelf)
                 }
+            } icon: {
+                Image(systemName: shelf.items.isEmpty ? "tray.and.arrow.down" : "tray.and.arrow.down.fill")
             }
             .onHover(perform: shelfIconHovered)
             .onDisappear { shelfHover?.cancel() }
@@ -986,7 +1001,7 @@ struct IslandView: View {
                     } else {
                         // Once today is done, tomorrow is what's worth seeing.
                         let done = calendar.events(on: .today).isEmpty && !calendar.events(on: .tomorrow).isEmpty
-                        showAgenda(done ? .tomorrow : .today, nil)
+                        showDay(done ? .tomorrow : .today)
                     }
                 }
             }
@@ -998,17 +1013,21 @@ struct IslandView: View {
                 }
             }
             Spacer()
-            if !hiddenNames.isEmpty, !presentation.powerOptionsOpen, presentation.utility != .mirror {
-                Button(action: showHidden) {
-                    Text("Show \(hiddenNames.count) hidden")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(IslandStyle.muted)
-                        .padding(.horizontal, 8)
-                        .frame(height: 24)
-                        .contentShape(Rectangle())
+            if !hiddenItems.isEmpty, !presentation.powerOptionsOpen, presentation.utility != .mirror {
+                Button(action: toggleHidden) {
+                    HStack(spacing: 4) {
+                        Text("Show \(hiddenItems.count) hidden")
+                        Image(systemName: presentation.hiddenOpen ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8, weight: .bold))
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(IslandStyle.muted)
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(IslandIconButtonStyle())
-                .help("Bring back " + hiddenNames.formatted())
+                .help(presentation.hiddenOpen ? "Close the list" : "See what’s hidden and restore it")
                 Spacer()
             }
             if presentation.powerOptionsOpen {
@@ -1026,15 +1045,33 @@ struct IslandView: View {
         .frame(height: IslandPresentation.controlsHeight)
     }
 
-    /// Everything closed from the island that could still be shown.
-    private var hiddenNames: [String] {
-        calendar.hiddenMeetings.map(\.title) + jobs.hiddenJobs.map(\.title) + sports.hiddenGames.map(\.matchup)
+    private var hiddenItems: [HiddenItem] {
+        HiddenItems.all(calendar: calendar, jobs: jobs, sports: sports, devices: devices, glances: glances)
     }
 
-    private func showHidden() {
-        calendar.showHiddenMeetings()
-        jobs.showHiddenJobs()
-        sports.showHiddenGames()
+    /// Expands downward from the controls. Each closed thing has its own quiet way back.
+    private var hiddenList: some View {
+        let items = hiddenItems
+        return VStack(spacing: IslandPresentation.hiddenSpacing) {
+            ForEach(items) { item in
+                HStack(spacing: 8) {
+                    Text(item.title)
+                        .font(.system(size: 12))
+                        .foregroundStyle(IslandStyle.muted)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    QuietTextButton(title: "Restore", small: true) {
+                        // Restoring the last one closes the list, so it doesn't reopen by itself later.
+                        if items.count == 1 { presentation.hiddenOpen = false }
+                        item.restore()
+                    }
+                    .help("Restore \(item.title)")
+                }
+                .frame(height: IslandPresentation.hiddenRowHeight)
+            }
+        }
+        .modifier(SectionRule(visible: true))
+        .transition(.opacity)
     }
 
     /// Opens the Shelf once the pointer rests on its icon. Passing over it does nothing,
@@ -1072,6 +1109,39 @@ struct IslandView: View {
         .accessibilityLabel(label)
         .accessibilityAddTraits(active ? [.isSelected] : [])
         .help(label)
+    }
+}
+
+/// Something closed from the island, with the way to bring it back.
+struct HiddenItem: Identifiable {
+    let id: String
+    let title: String
+    let restore: () -> Void
+}
+
+/// Everything closed from the island, in the order the list shows it.
+@MainActor
+enum HiddenItems {
+    static func all(calendar: MeetingCalendar, jobs: IslandJobs, sports: LiveSports,
+                    devices: DeviceMonitor, glances: SystemGlances) -> [HiddenItem] {
+        var items: [HiddenItem] = []
+        for meeting in calendar.hiddenMeetings {
+            items.append(HiddenItem(id: "meeting:\(meeting.key)", title: meeting.title) { calendar.showHidden(meeting) })
+        }
+        for job in jobs.hiddenJobs {
+            items.append(HiddenItem(id: "job:\(job.id)", title: job.title) { jobs.showHidden(job) })
+        }
+        for game in sports.hiddenGames {
+            items.append(HiddenItem(id: "game:\(game.id)", title: game.matchup) { sports.showHidden(game) })
+        }
+        if let game = sports.closedNext {
+            items.append(HiddenItem(id: "next:\(game.id)", title: game.matchup) { sports.reopenClosedNext() })
+        }
+        // Batteries close together, so they come back together.
+        if glances.showsDevices, !devices.hiddenItems.isEmpty {
+            items.append(HiddenItem(id: "batteries", title: "Batteries") { devices.showHiddenItems() })
+        }
+        return items
     }
 }
 
@@ -1138,7 +1208,7 @@ private struct PinButton: View {
 }
 
 /// Shows a small close button in the margin while the pointer is on a row, so nothing in the row moves.
-private struct Closable: ViewModifier {
+struct Closable: ViewModifier {
     static let margin: CGFloat = 16
     let label: String
     var rowHeight = IslandPresentation.activityHeight
@@ -1173,7 +1243,7 @@ private struct Closable: ViewModifier {
     }
 }
 
-private struct Highlight: ViewModifier {
+struct Highlight: ViewModifier {
     static let outset = CGSize(width: 9, height: 5)
     let active: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

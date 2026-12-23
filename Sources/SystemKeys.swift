@@ -104,6 +104,66 @@ private enum Display {
     static func setBrightness(_ value: Double, of display: CGDirectDisplayID) -> Bool { set?(display, Float(value)) == 0 }
 }
 
+/// Notices volume changes that don't come from the keyboard, such as a swipe on AirPods or a headphone's own buttons.
+@MainActor
+final class VolumeWatch {
+    var changed: (SystemLevel) -> Void = { _ in }
+
+    private let read: () -> SystemLevel?
+    private var last: SystemLevel?
+    private var quietUntil: TimeInterval = 0
+    private var device: AudioObjectID?
+    private var listener: AudioObjectPropertyListenerBlock?
+    private static let selectors = [kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyMute]
+
+    init(read: @escaping () -> SystemLevel?) { self.read = read }
+
+    /// Runs for the life of the app.
+    func start() {
+        var address = Audio.address(kAudioHardwarePropertyDefaultOutputDevice)
+        AudioObjectAddPropertyListenerBlock(Audio.system, &address, .main) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.follow() }
+        }
+        follow()
+    }
+
+    /// Moves to the current output. Each one has its own volume, so switching isn't a change.
+    private func follow() {
+        if let device, let listener {
+            for selector in Self.selectors {
+                var address = Audio.address(selector, kAudioDevicePropertyScopeOutput)
+                AudioObjectRemovePropertyListenerBlock(device, &address, .main, listener)
+            }
+        }
+        stayQuiet(for: 2)
+        device = Audio.value(kAudioHardwarePropertyDefaultOutputDevice, of: Audio.system)
+        guard let device, device != 0 else { return }
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.check() }
+        }
+        self.listener = listener
+        for selector in Self.selectors {
+            var address = Audio.address(selector, kAudioDevicePropertyScopeOutput)
+            AudioObjectAddPropertyListenerBlock(device, &address, .main, listener)
+        }
+    }
+
+    /// Takes the level as it is now without showing it, and any settling just after.
+    func stayQuiet(for seconds: TimeInterval) {
+        last = read()
+        quietUntil = max(quietUntil, ProcessInfo.processInfo.systemUptime + seconds)
+    }
+
+    func check() {
+        guard let now = read() else { return }
+        let before = last
+        last = now
+        guard let before, before.muted != now.muted || abs(before.value - now.value) > 0.002,
+              ProcessInfo.processInfo.systemUptime >= quietUntil else { return }
+        changed(now)
+    }
+}
+
 /// Handles the volume and brightness keys, so macOS has no reason to show its own pop-up.
 /// Any key it can't handle goes on to macOS as usual.
 @MainActor
@@ -125,6 +185,10 @@ final class SystemKeys: ObservableObject {
     private var source: CFRunLoopSource?
     private var timer: Timer?
     private var handling: Set<Key> = []
+    private lazy var watch = VolumeWatch { [weak self] in
+        guard let controls = self?.controls, let volume = controls.volume() else { return nil }
+        return SystemLevel(kind: .volume, value: volume, muted: controls.muted())
+    }
     private lazy var click = NSSound(
         contentsOfFile: "/System/Library/LoginPlugins/BezelServices.loginPlugin/Contents/Resources/volume.aiff", byReference: true)
 
@@ -135,6 +199,12 @@ final class SystemKeys: ObservableObject {
 
     func start() {
         refresh()
+        watch.changed = { [weak self] level in
+            // Without the keys, macOS shows its own pop-up, and one is enough.
+            guard let self, self.tap != nil, self.canShow(), !self.screenIsLocked else { return }
+            self.changed(level)
+        }
+        watch.start()
         // macOS doesn't say when access is granted or taken away.
         let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
@@ -217,6 +287,7 @@ final class SystemKeys: ObservableObject {
         if key == .mute, repeating { return handling.contains(.mute) }
         guard let level = change(key, fine: modifiers == [.shift, .option]) else { return false }
         handling.insert(key)
+        if level.kind == .volume { watch.stayQuiet(for: 0.4) }
         changed(level)
         return true
     }

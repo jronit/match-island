@@ -77,6 +77,7 @@ final class LiveSports: ObservableObject {
         starred = defaults.stringArray(forKey: starsKey) ?? []
         updateLiveGames(at: .now)
         upcoming.$next.assign(to: &$nextGame)
+        upcoming.$closed.assign(to: &$closedNext)
     }
 
     /// The scoreboard's version of a game from a schedule, if it has one.
@@ -189,13 +190,11 @@ final class LiveSports: ObservableObject {
         stopFollowing(game)
     }
 
-    func showHiddenGames() {
+    func showHidden(_ game: SportsGame) {
+        guard let item = hidden.first(where: { $0.game.id == game.id }) else { return }
         var updated = preferences
-        let returning = Set(hiddenGames.map(\.id))
-        for item in hidden where returning.contains(item.game.id) {
-            if item.followedIndividually { updated.follow(item.game) } else { updated.stopSkipping(item.game) }
-        }
-        hidden = []
+        if item.followedIndividually { updated.follow(item.game) } else { updated.stopSkipping(item.game) }
+        hidden.removeAll { $0.game.id == game.id }
         save(updated)
     }
 
@@ -230,6 +229,17 @@ final class LiveSports: ObservableObject {
         var updated = preferences
         updated.pregameAlerts = on
         save(updated)
+    }
+
+    func dismissNextGame(_ game: SportsGame) {
+        upcoming.dismissNext(game)
+    }
+
+    /// The next-game card, closed today. Shown under "Show hidden" so it can come back early.
+    @Published private(set) var closedNext: SportsGame?
+
+    func reopenClosedNext() {
+        upcoming.reopenClosed()
     }
 
     func refreshNow() {

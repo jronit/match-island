@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum IslandStyle {
@@ -15,6 +16,8 @@ struct TeamMark: View {
     let team: SportsTeam
     var size: CGFloat
     @State private var darkUnavailable = false
+    /// The team's saved high-resolution logo, once it's ready.
+    @State private var sharp: NSImage?
 
     /// Prefers ESPN's logo for dark backgrounds, where one exists.
     private var url: URL? {
@@ -23,23 +26,33 @@ struct TeamMark: View {
     }
 
     var body: some View {
-        AsyncImage(url: url, transaction: Transaction(animation: nil)) { phase in
-            if let image = phase.image {
-                image.resizable().scaledToFit().padding(size > 16 ? 1.2 : 0.6)
+        Group {
+            if let sharp {
+                // Drawn at the full frame. A fractional inset would put the edges between screen pixels and blur them.
+                Image(nsImage: sharp).resizable().interpolation(.high).scaledToFit()
             } else {
-                Text(team.abbreviation.prefix(3))
-                    .font(.system(size: size * 0.43, weight: .bold))
-                    .foregroundStyle(IslandStyle.muted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .onChange(of: phase.error != nil, initial: true) { _, failed in
-                        if failed && url != team.markURL { darkUnavailable = true }
+                AsyncImage(url: url, transaction: Transaction(animation: nil)) { phase in
+                    if let image = phase.image {
+                        image.resizable().interpolation(.high).scaledToFit()
+                    } else {
+                        Text(team.abbreviation.prefix(3))
+                            .font(.system(size: size * 0.43, weight: .bold))
+                            .foregroundStyle(IslandStyle.muted)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .onChange(of: phase.error != nil, initial: true) { _, failed in
+                                if failed && url != team.markURL { darkUnavailable = true }
+                            }
                     }
+                }
             }
         }
         .frame(width: size, height: size)
         .fixedSize()
         .accessibilityHidden(true)
+        .task(id: team) {
+            sharp = await TeamLogos.shared.image(for: team)
+        }
     }
 }
 

@@ -4,19 +4,25 @@ import EventKit
 
 /// Where a meeting link leads.
 enum MeetingService: String {
-    case zoom = "Zoom", meet = "Meet", teams = "Teams", webex = "Webex", faceTime = "FaceTime", other = ""
+    case zoom = "Zoom", meet = "Meet", teams = "Teams", webex = "Webex", faceTime = "FaceTime"
+    case slack = "Slack", discord = "Discord", goTo = "GoTo", ringCentral = "RingCentral", whereby = "Whereby"
+    case chime = "Chime", jitsi = "Jitsi"
 
     private static let hosts: [(String, MeetingService)] = [
         ("zoom.us", .zoom), ("zoomgov.com", .zoom), ("meet.google.com", .meet),
         ("teams.microsoft.com", .teams), ("teams.live.com", .teams), ("teams.cloud.microsoft", .teams),
-        ("webex.com", .webex), ("facetime.apple.com", .faceTime), ("meet.goto.com", .other),
-        ("gotomeeting.com", .other), ("chime.aws", .other), ("whereby.com", .other), ("meet.jit.si", .other)
+        ("webex.com", .webex), ("facetime.apple.com", .faceTime), ("app.slack.com", .slack),
+        ("discord.com", .discord), ("discord.gg", .discord), ("meet.goto.com", .goTo), ("gotomeeting.com", .goTo),
+        ("gotomeet.me", .goTo), ("v.ringcentral.com", .ringCentral), ("meetings.ringcentral.com", .ringCentral),
+        ("whereby.com", .whereby), ("chime.aws", .chime), ("meet.jit.si", .jitsi)
     ]
 
     init?(_ url: URL) {
         guard let host = url.host?.lowercased(),
               let match = Self.hosts.first(where: { host == $0.0 || host.hasSuffix("." + $0.0) }) else { return nil }
         self = match.1
+        // Most links to these are messages, not calls.
+        if self == .slack || self == .discord, !isMeeting(url) { return nil }
     }
 
     /// Invitations also link to dial-in numbers and settings. Those aren't the meeting.
@@ -26,6 +32,8 @@ enum MeetingService: String {
         case .zoom: ["/j/", "/w/", "/s/", "/my/", "/wc/"].contains { path.hasPrefix($0) }
         case .teams: path.contains("/meetup-join/") || path.hasPrefix("/meet/")
         case .meet: path.count > 1
+        case .slack: path.hasPrefix("/huddle/")
+        case .discord: url.host?.lowercased() == "discord.gg" || path.hasPrefix("/events/") || path.hasPrefix("/invite/")
         default: true
         }
     }
@@ -45,6 +53,8 @@ struct UpcomingMeeting: Equatable, Identifiable {
     /// Set when the location is somewhere a map can find.
     var isAddress = false
     var repeats = false
+    /// False for an account that can't be Google, such as iCloud or Exchange.
+    var mayBeGoogle = true
 
     /// A rescheduled meeting counts as a new one.
     var key: String { "\(id):\(start.timeIntervalSince1970)" }
@@ -52,8 +62,7 @@ struct UpcomingMeeting: Equatable, Identifiable {
 
     var service: MeetingService? { joinURL.flatMap(MeetingService.init) }
     var joinLabel: String {
-        guard let service else { return "Open Link" }
-        return service == .other ? "Join" : "Join \(service.rawValue)"
+        service.map { "Join \($0.rawValue)" } ?? "Open Link"
     }
 
     var finish: Date { end ?? start.addingTimeInterval(3600) }
@@ -83,6 +92,13 @@ struct UpcomingMeeting: Equatable, Identifiable {
         formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
         guard let id = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }
         return URL(string: "ical://ekevent/\(repeats ? formatter.string(from: start) + "/" : "")\(id)?method=show&options=more")
+    }
+
+    /// Google's page for the event's day. Links to a single event need an ID that macOS doesn't share.
+    static func googleURL(on date: Date) -> URL? {
+        let day = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+        guard let year = day.year, let month = day.month, let day = day.day else { return nil }
+        return URL(string: "https://calendar.google.com/calendar/r/day/\(year)/\(month)/\(day)")
     }
 
     var mapURL: URL? {
@@ -120,16 +136,18 @@ struct UpcomingMeeting: Equatable, Identifiable {
         return (1...60).contains(minutes) ? "in \(minutes) min" : start.formatted(date: .omitted, time: .shortened)
     }
 
-    /// The meeting's own link wherever it's written, or else the event's link.
+    /// The meeting's own link wherever it's written, or else whatever the event or its location links to.
     static func joinURL(eventURL: URL?, location: String?, notes: String?) -> URL? {
         let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-        let written = [location, notes].compactMap { $0 }.flatMap { text in
-            detector?.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap(\.url) ?? []
+        func written(in text: String?) -> [URL] {
+            guard let text else { return [] }
+            return detector?.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap(\.url) ?? []
         }
-        let links = ([eventURL].compactMap { $0 } + written).map(unwrapped).filter(isWebURL)
+        func usable(_ links: [URL]) -> [URL] { links.map(unwrapped).filter(isWebURL) }
+        let places = usable([eventURL].compactMap { $0 } + written(in: location))
+        let links = places + usable(written(in: notes))
         let meetings = links.compactMap { link in MeetingService(link).map { (link, $0) } }
-        return (meetings.first { $0.1.isMeeting($0.0) } ?? meetings.first)?.0
-            ?? eventURL.flatMap { isWebURL($0) ? $0 : nil }
+        return (meetings.first { $0.1.isMeeting($0.0) } ?? meetings.first)?.0 ?? places.first
     }
 
     /// Mail filters replace links with their own. This finds the original inside.
@@ -204,6 +222,8 @@ final class MeetingCalendar: ObservableObject {
     @Published private(set) var enabled: Bool
     @Published private(set) var leadMinutes: Int
     @Published private(set) var includesSolo: Bool
+    /// Whether Open Calendar goes to Google Calendar in the browser.
+    @Published private(set) var opensGoogle: Bool
     @Published private(set) var skippedCalendars: Set<String>
 
     /// Sent a minute before a meeting, and again when it starts if it hasn't been joined.
@@ -222,6 +242,7 @@ final class MeetingCalendar: ObservableObject {
     private var refreshTimer: Timer?
     private var preview = false
     private var alerted: Set<String> = []
+    private var syncedAt = -TimeInterval.infinity
     private var alertTask: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard) {
@@ -229,6 +250,7 @@ final class MeetingCalendar: ObservableObject {
         enabled = defaults.object(forKey: "meetings.enabled") as? Bool ?? true
         leadMinutes = defaults.object(forKey: "meetings.lead") as? Int ?? 5
         includesSolo = defaults.bool(forKey: "meetings.solo")
+        opensGoogle = defaults.bool(forKey: "meetings.opensGoogle")
         skippedCalendars = Set(defaults.stringArray(forKey: "meetings.skippedCalendars") ?? [])
         // Reopening the app mid-meeting shouldn't ask you to join again.
         joined = Set(defaults.stringArray(forKey: "meetings.joined") ?? [])
@@ -273,6 +295,11 @@ final class MeetingCalendar: ObservableObject {
         refresh()
     }
 
+    func setOpensGoogle(_ opens: Bool) {
+        opensGoogle = opens
+        defaults.set(opens, forKey: "meetings.opensGoogle")
+    }
+
     func setCalendar(_ id: String, shown: Bool) {
         if shown { skippedCalendars.remove(id) } else { skippedCalendars.insert(id) }
         defaults.set(skippedCalendars.sorted(), forKey: "meetings.skippedCalendars")
@@ -297,6 +324,13 @@ final class MeetingCalendar: ObservableObject {
         }
     }
 
+    /// Google and Outlook calendars reach the app through the accounts on the Mac.
+    func addAccount() {
+        if let settings = URL(string: "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension") {
+            NSWorkspace.shared.open(settings)
+        }
+    }
+
     // MARK: Events
 
     /// The one closest to starting, whether just before or just after.
@@ -315,7 +349,10 @@ final class MeetingCalendar: ObservableObject {
     func isStarting(_ event: UpcomingMeeting) -> Bool { meetings.contains { $0.key == event.key } }
 
     /// The next thing today that isn't close enough to show on its own.
-    var next: UpcomingMeeting? { agenda.first { $0.start > .now && !isStarting($0) } }
+    var next: UpcomingMeeting? { upcomingNext.flatMap { hidden.contains($0.key) ? nil : $0 } }
+
+    /// The event the card would show before any close, so a closed one doesn't hand its place to the one after.
+    private var upcomingNext: UpcomingMeeting? { agenda.first { $0.start > .now && !isStarting($0) } }
 
     func events(on day: AgendaDay) -> [UpcomingMeeting] {
         day == .today ? agenda : events.filter { Calendar.current.isDateInTomorrow($0.start) }
@@ -326,8 +363,14 @@ final class MeetingCalendar: ObservableObject {
         events.filter { day == .today ? Calendar.current.isDateInToday($0.start) : Calendar.current.isDateInTomorrow($0.start) }
     }
 
-    /// Opens the Calendar app, at an event if there is one.
-    func openInCalendar(_ event: UpcomingMeeting?) {
+    func opensInGoogle(_ event: UpcomingMeeting?) -> Bool { opensGoogle && event?.mayBeGoogle != false }
+
+    /// Opens the chosen calendar at an event, or at a day.
+    func openInCalendar(_ event: UpcomingMeeting?, day: AgendaDay = .today) {
+        if opensInGoogle(event) {
+            let shown = day == .today ? Date.now : Calendar.current.date(byAdding: .day, value: 1, to: .now) ?? .now
+            if let url = UpcomingMeeting.googleURL(on: event?.start ?? shown), NSWorkspace.shared.open(url) { return }
+        }
         if let url = event?.calendarURL, NSWorkspace.shared.open(url) { return }
         if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") {
             NSWorkspace.shared.openApplication(at: app, configuration: .init())
@@ -349,12 +392,22 @@ final class MeetingCalendar: ObservableObject {
         return together.isEmpty ? [meeting] : together
     }
 
+    /// Asks the Mac to check its online accounts for new events, instead of waiting for its own schedule.
+    /// macOS decides whether a check is due. Anything it finds arrives as a change to the store.
+    func sync(after interval: TimeInterval) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard !preview, enabled, hasAccess, now - syncedAt >= interval else { return }
+        syncedAt = now
+        store.refreshSourcesIfNecessary()
+    }
+
     func refresh() {
         if !preview {
             let status = EKEventStore.authorizationStatus(for: .event)
             if authorization != status { authorization = status }
             let found = enabled && hasAccess ? fetch() : []
             if events != found { events = found }
+            sync(after: 60)
         }
         update()
     }
@@ -379,7 +432,8 @@ final class MeetingCalendar: ObservableObject {
                     start: start, location: place.isEmpty || place.contains("://") ? nil : place,
                     joinURL: text.joinURL, end: event.endDate, hasGuests: !(event.attendees ?? []).isEmpty,
                     guests: Self.guests(of: event), notes: text.notes.text, links: text.notes.links.filter { $0.url != text.joinURL },
-                    isAddress: event.structuredLocation?.geoLocation != nil || text.isAddress, repeats: event.hasRecurrenceRules
+                    isAddress: event.structuredLocation?.geoLocation != nil || text.isAddress, repeats: event.hasRecurrenceRules,
+                    mayBeGoogle: event.calendar?.source.map { $0.sourceType == .calDAV && $0.title != "iCloud" } ?? false
                 )
             }
             .sorted { ($0.start, $0.id) < ($1.start, $1.id) }
@@ -461,15 +515,20 @@ final class MeetingCalendar: ObservableObject {
     }
 
     /// Meetings closed from the island that would otherwise still show.
-    var hiddenMeetings: [UpcomingMeeting] { (showing(at: .now) + attending(at: .now)).filter { hidden.contains($0.key) } }
+    var hiddenMeetings: [UpcomingMeeting] {
+        let near = showing(at: .now) + attending(at: .now)
+        // Once closed, a meeting about to start is also the next event. It should only count once.
+        let next = upcomingNext.flatMap { next in near.contains { $0.key == next.key } ? nil : next }
+        return (near + [next].compactMap { $0 }).filter { hidden.contains($0.key) }
+    }
 
     func hide(_ meeting: UpcomingMeeting) {
         hidden.insert(meeting.key)
         update()
     }
 
-    func showHiddenMeetings() {
-        hidden = []
+    func showHidden(_ meeting: UpcomingMeeting) {
+        hidden.remove(meeting.key)
         update()
     }
 

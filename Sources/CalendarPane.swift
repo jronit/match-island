@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A meeting that's about to start, or the one you're in. Click it for its details.
+/// A meeting in an alert. Click it for its details.
 struct MeetingRow: View {
     let meeting: UpcomingMeeting
     var isCurrent = false
@@ -78,40 +78,6 @@ struct EndingRow: View {
     }
 }
 
-/// One quiet line for the next event today. Click it for its details.
-struct NextEventRow: View {
-    let event: UpcomingMeeting
-    let open: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: open) {
-            TimelineView(.everyMinute) { context in
-                HStack(spacing: 8) {
-                    Image(systemName: "calendar")
-                        .foregroundStyle(hovering ? IslandStyle.text : IslandStyle.muted)
-                        .frame(width: 20)
-                    Text(event.title)
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text(event.startLabel(at: context.date))
-                        .font(IslandStyle.caption)
-                        .foregroundStyle(hovering ? IslandStyle.text : IslandStyle.muted)
-                        .fixedSize()
-                }
-                .frame(height: IslandPresentation.nextGameHeight)
-                .contentShape(Rectangle())
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Next: \(event.title), \(event.startLabel(at: context.date))")
-            }
-        }
-        .buttonStyle(CardButtonStyle())
-        .onHover { hovering = $0 }
-        .accessibilityHint("Shows the details")
-    }
-}
-
 extension UpcomingMeeting {
     func remaining(at now: Date) -> String {
         guard start <= now else { return timing(at: now) }
@@ -127,7 +93,7 @@ extension UpcomingMeeting {
     }
 }
 
-/// A row in the day's list: an event, or enough time between two to be worth knowing about.
+/// A row in the calendar: an event, or enough time between two to be worth knowing about.
 enum AgendaLine: Identifiable, Equatable {
     case event(UpcomingMeeting)
     case gap(minutes: Int, before: String)
@@ -138,13 +104,6 @@ enum AgendaLine: Identifiable, Equatable {
         switch self {
         case .event(let event): event.key
         case .gap(_, let key): "gap:\(key)"
-        }
-    }
-
-    var height: CGFloat {
-        switch self {
-        case .event: 32
-        case .gap: 22
         }
     }
 
@@ -161,38 +120,78 @@ enum AgendaLine: Identifiable, Equatable {
     }
 }
 
-/// The calendar, opened: a day at a glance, or everything about one event.
+/// The calendar's one place in the island. Closed, it's the meeting that matters now. Opened, the rest of the day
+/// fills in around that same row. Any event unfolds its details right below itself.
 struct CalendarPane: View {
     @ObservedObject var calendar: MeetingCalendar
+    let isOpen: Bool
     let day: AgendaDay
-    let openEvent: String?
-    let show: (AgendaDay, String?) -> Void
+    let expanded: String?
+    let highlighted: String?
+    let showDay: (AgendaDay) -> Void
+    let toggle: (String) -> Void
 
-    static let headerHeight: CGFloat = 20
+    static let rowHeight: CGFloat = 30
+    private static let gapHeight: CGFloat = 20
+    private static let headerHeight: CGFloat = 20
     static let stripHeight: CGFloat = 14
-    static let messageHeight: CGFloat = 28
-    static let spacing: CGFloat = 10
-    /// About five events, then it scrolls. Stopping partway through a row says there's more.
-    static let listLimit: CGFloat = 178
+    private static let spacing: CGFloat = 10
+    /// Taller lists scroll. Stopping partway through a row says there's more.
+    private static let listLimit: CGFloat = 166
+    private static let expandedLimit: CGFloat = 346
 
-    static func height(_ calendar: MeetingCalendar, day: AgendaDay, openEvent: String?) -> CGFloat {
-        guard calendar.hasAccess else { return messageHeight }
-        if let event = calendar.events.first(where: { $0.key == openEvent }) { return EventDetails.height(event) }
+    // MARK: Contents
+
+    private static func lines(_ calendar: MeetingCalendar, isOpen: Bool, day: AgendaDay, expanded: String?) -> [AgendaLine] {
+        guard isOpen else {
+            let rows = calendar.rows
+            return (rows.isEmpty ? [calendar.next].compactMap { $0 } : rows).map { .event($0) }
+        }
         let events = calendar.events(on: day)
-        guard !events.isEmpty else { return headerHeight + spacing + messageHeight }
-        return headerHeight + spacing + (showsStrip(calendar, day) ? stripHeight + spacing : 0) + listHeight(events, day)
+        let lines = AgendaLine.lines(for: events, from: day == .today ? .now : nil)
+        // Something already over can still be opened from the strip.
+        guard let past = calendar.wholeDay(day).first(where: { $0.key == expanded }), !events.contains(past) else { return lines }
+        return [.event(past)] + lines
     }
 
-    private static func showsStrip(_ calendar: MeetingCalendar, _ day: AgendaDay) -> Bool {
-        calendar.wholeDay(day).count > 1
+    private static func height(of lines: [AgendaLine], expanded: String?) -> CGFloat {
+        var isExpanded = false
+        let total = lines.reduce(CGFloat.zero) { height, line in
+            guard case .event(let event) = line else { return height + gapHeight }
+            guard event.key == expanded else { return height + rowHeight }
+            isExpanded = true
+            return height + rowHeight + EventDetails.height(event, indent: indent)
+        }
+        return min(total, isExpanded ? expandedLimit : listLimit)
     }
 
-    private static func listHeight(_ events: [UpcomingMeeting], _ day: AgendaDay) -> CGFloat {
-        min(listLimit, AgendaLine.lines(for: events, from: day == .today ? .now : nil).reduce(0) { $0 + $1.height })
+    static func height(_ calendar: MeetingCalendar, isOpen: Bool, day: AgendaDay, expanded: String?) -> CGFloat {
+        let lines = lines(calendar, isOpen: isOpen, day: day, expanded: expanded)
+        guard isOpen else { return height(of: lines, expanded: expanded) }
+        guard calendar.hasAccess else { return rowHeight }
+        return headerHeight + spacing + (showsStrip(calendar, day) ? stripHeight + spacing : 0)
+            + (lines.isEmpty ? rowHeight : height(of: lines, expanded: expanded))
     }
+
+    private static func showsStrip(_ calendar: MeetingCalendar, _ day: AgendaDay) -> Bool { calendar.wholeDay(day).count > 1 }
+
+    /// Titles, details, and free time line up after the widest time there can be, so they never shift sideways.
+    private static let indent: CGFloat = {
+        let widest = Calendar.current.date(bySettingHour: 22, minute: 0, second: 0, of: .now) ?? .now
+        let time = widest.formatted(date: .omitted, time: .shortened) as NSString
+        return ceil(time.size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)]).width) + 12
+    }()
+
+    private static func time(_ event: UpcomingMeeting) -> String { event.start.formatted(date: .omitted, time: .shortened) }
+
+    /// Fades in once the rows have made room, and gets out of their way first when closing.
+    private static let reveal = AnyTransition.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.1)),
+                                                         removal: .opacity.animation(.easeOut(duration: 0.07)))
+
+    // MARK: Views
 
     var body: some View {
-        if !calendar.hasAccess {
+        if isOpen, !calendar.hasAccess {
             HStack(spacing: 8) {
                 message("See your day and join meetings here.")
                 Spacer(minLength: 8)
@@ -201,74 +200,117 @@ struct CalendarPane: View {
                     .fixedSize()
                     .disabled(calendar.requestingAccess)
             }
-            .frame(height: Self.messageHeight)
-        } else if let event = calendar.events.first(where: { $0.key == openEvent }) {
-            EventDetails(calendar: calendar, event: event) { show(day, nil) }
-                .id(event.key)
-                .transition(.opacity)
+            .frame(height: Self.rowHeight)
         } else {
-            dayView.transition(.opacity)
+            let lines = Self.lines(calendar, isOpen: isOpen, day: day, expanded: expanded)
+            VStack(alignment: .leading, spacing: Self.spacing) {
+                if isOpen { header.transition(Self.reveal) }
+                if isOpen, lines.isEmpty {
+                    message(day == .today ? "Nothing left today" : "Nothing tomorrow").frame(height: Self.rowHeight)
+                } else {
+                    list(lines)
+                }
+            }
         }
     }
 
-    private var dayView: some View {
-        let events = calendar.events(on: day)
-        return VStack(alignment: .leading, spacing: Self.spacing) {
+    private var header: some View {
+        VStack(spacing: Self.spacing) {
             HStack(spacing: 16) {
                 ForEach(AgendaDay.allCases, id: \.self) { choice in
-                    QuietTextButton(title: choice.title, selected: choice == day) { show(choice, nil) }
+                    QuietTextButton(title: choice.title, selected: choice == day) { showDay(choice) }
                 }
                 Spacer()
-                QuietTextButton(title: "Open Calendar", small: true) { calendar.openInCalendar(nil) }
+                QuietTextButton(title: calendar.opensGoogle ? "Open Google Calendar" : "Open Calendar", small: true) {
+                    calendar.openInCalendar(nil, day: day)
+                }
             }
             .frame(height: Self.headerHeight)
-            if events.isEmpty {
-                message(day == .today ? "Nothing left today" : "Nothing tomorrow").frame(height: Self.messageHeight)
-            } else {
-                if Self.showsStrip(calendar, day) {
-                    DayStrip(events: calendar.wholeDay(day), isToday: day == .today, current: calendar.current?.key) { show(day, $0) }
-                        .frame(height: Self.stripHeight)
-                }
-                list(events).id(day)
+            if Self.showsStrip(calendar, day) {
+                DayStrip(events: calendar.wholeDay(day), isToday: day == .today, current: calendar.current?.key,
+                         expanded: expanded, open: toggle)
+                    .frame(height: Self.stripHeight)
             }
         }
     }
 
-    private func list(_ events: [UpcomingMeeting]) -> some View {
-        // Titles line up after the longest time.
-        let timeWidth = events.map { Self.width(of: Self.time($0)) }.max() ?? 0
-        // Counts down by the second only while something is about to start.
-        return TimelineView(.periodic(from: .now, by: calendar.meetings.isEmpty ? 10 : 1)) { context in
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(AgendaLine.lines(for: events, from: day == .today ? context.date : nil)) { line in
-                        switch line {
-                        case .event(let event):
-                            AgendaRow(event: event, time: Self.time(event), timeWidth: timeWidth,
-                                      status: status(event, at: context.date), starting: calendar.isStarting(event),
-                                      canJoin: event.joinURL != nil && (calendar.isStarting(event) || event.start <= context.date),
-                                      rejoins: calendar.current?.key == event.key,
-                                      join: { calendar.join(event) }, open: { show(day, event.key) })
-                        case .gap(let minutes, _):
-                            Text("\(UpcomingMeeting.duration(minutes)) free")
-                                .font(IslandStyle.caption)
-                                .foregroundStyle(IslandStyle.faint)
-                                .padding(.leading, timeWidth + 12)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .frame(height: line.height)
+    private func list(_ lines: [AgendaLine]) -> some View {
+        ScrollViewReader { reader in
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(lines) { line in
+                            switch line {
+                            case .event(let event): eventRow(event, at: context.date)
+                            case .gap(let minutes, _):
+                                Text("\(UpcomingMeeting.duration(minutes)) free")
+                                    .font(IslandStyle.caption)
+                                    .foregroundStyle(IslandStyle.faint)
+                                    .padding(.leading, Self.indent)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .frame(height: Self.gapHeight)
+                                    .transition(.opacity)
+                            }
                         }
                     }
+                    // Room for the close buttons and a highlight's edges, which would otherwise be clipped.
+                    .padding(.horizontal, Closable.margin)
+                    .padding(.vertical, Highlight.outset.height)
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.never)
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .onChange(of: expanded) { _, key in
+                if let key { reader.scrollTo(key) }
+            }
         }
-        .frame(height: Self.listHeight(events, day))
+        .frame(height: Self.height(of: lines, expanded: expanded) + Highlight.outset.height * 2)
+        .padding(.horizontal, -Closable.margin)
+        .padding(.vertical, -Highlight.outset.height)
+    }
+
+    private func eventRow(_ event: UpcomingMeeting, at now: Date) -> some View {
+        let isExpanded = event.key == expanded, starting = calendar.isStarting(event)
+        let isCurrent = calendar.current?.key == event.key
+        let row = AgendaRow(
+            event: event, time: Self.time(event), indent: Self.indent, status: status(event, at: now),
+            trailing: trailing(event, at: now), isExpanded: isExpanded, prominent: starting,
+            joinLabel: event.joinURL == nil || event.isOver(at: now) || !(starting || isCurrent || event.start <= now) ? nil
+                : (isCurrent ? "Rejoin" : event.joinLabel),
+            join: { calendar.join(event) }, toggle: { toggle(event.key) }
+        )
+        .modifier(Highlight(active: highlighted == event.key))
+        return VStack(spacing: 0) {
+            // The card's next event closes too, from the collapsed view. Its × frees the space like the others.
+        if starting || isCurrent || (!isOpen && event.key == calendar.next?.key) {
+                row.modifier(Closable(label: "Hide \(event.title)", rowHeight: Self.rowHeight) { calendar.hide(event) })
+            } else {
+                row
+            }
+            if isExpanded {
+                EventDetails(calendar: calendar, event: event, indent: Self.indent)
+                    .transition(Self.reveal)
+            }
+        }
+        .id(event.key)
+        .transition(.opacity)
     }
 
     private func status(_ event: UpcomingMeeting, at now: Date) -> String? {
+        if event.isOver(at: now) { return "Ended" }
         if calendar.current?.key == event.key, event.start <= now { return "\(UpcomingMeeting.duration(event.minutesLeft(at: now))) left" }
         if calendar.isStarting(event) { return event.timing(at: now) }
         return event.start <= now ? "Now" : nil
+    }
+
+    /// How soon, if it's within the hour. Otherwise where.
+    private func trailing(_ event: UpcomingMeeting, at now: Date) -> String? {
+        let wait = event.start.timeIntervalSince(now)
+        if wait > 0, wait <= 3600 { return event.startLabel(at: now) }
+        if let service = event.service { return service.rawValue }
+        if event.joinURL != nil, event.location == nil { return "Link" }
+        // Unfolded, the full location is just below.
+        return event.key == expanded ? nil : event.location
     }
 
     private func message(_ text: String) -> some View {
@@ -276,68 +318,65 @@ struct CalendarPane: View {
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(IslandStyle.muted)
     }
-
-    static func time(_ event: UpcomingMeeting) -> String { event.start.formatted(date: .omitted, time: .shortened) }
-
-    private static func width(of time: String) -> CGFloat {
-        ceil((time as NSString).size(withAttributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        ]).width)
-    }
 }
 
 private struct AgendaRow: View {
     let event: UpcomingMeeting
     let time: String
-    let timeWidth: CGFloat
+    let indent: CGFloat
     let status: String?
-    let starting: Bool
-    let canJoin: Bool
-    let rejoins: Bool
+    let trailing: String?
+    let isExpanded: Bool
+    let prominent: Bool
+    let joinLabel: String?
     let join: () -> Void
-    let open: () -> Void
+    let toggle: () -> Void
     @State private var hovering = false
 
-    private var secondary: Color { hovering ? IslandStyle.text : IslandStyle.muted }
+    private var secondary: Color { hovering || isExpanded ? IslandStyle.text : IslandStyle.muted }
 
     var body: some View {
         HStack(spacing: 8) {
-            Button(action: open) {
-                HStack(spacing: 12) {
+            Button(action: toggle) {
+                HStack(spacing: 8) {
                     Text(time)
                         .font(IslandStyle.caption)
                         .foregroundStyle(status == nil ? secondary : IslandStyle.text)
                         .fixedSize()
-                        .frame(width: timeWidth, alignment: .leading)
-                    HStack(spacing: 8) {
-                        Text(event.title).font(.system(size: 13, weight: status == nil ? .medium : .semibold))
-                        if let status {
-                            Text(status).font(IslandStyle.caption).foregroundStyle(secondary).fixedSize()
-                        }
+                        .frame(width: indent - 8, alignment: .leading)
+                    Text(event.title).font(.system(size: 13, weight: .semibold))
+                    if let status {
+                        Text(status).font(IslandStyle.caption).foregroundStyle(secondary).fixedSize()
                     }
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(IslandStyle.muted)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .opacity(hovering || isExpanded ? 1 : 0)
+                        .accessibilityHidden(true)
                     Spacer(minLength: 0)
-                    if !canJoin, let place = event.service?.rawValue ?? event.location, !place.isEmpty {
-                        Text(place)
-                            .font(IslandStyle.caption)
-                            .foregroundStyle(secondary)
-                            .frame(maxWidth: 130, alignment: .trailing)
-                            .fixedSize(horizontal: event.service != nil, vertical: false)
+                    if joinLabel == nil, let trailing, !trailing.isEmpty {
+                        // Only a long address gives up space to the title.
+                        let text = Text(trailing).font(IslandStyle.caption).foregroundStyle(secondary)
+                        if trailing.count > 16 { text.frame(maxWidth: 120, alignment: .trailing) } else { text.fixedSize() }
                     }
                 }
                 .lineLimit(1)
-                .frame(height: 32)
+                .frame(height: CalendarPane.rowHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(CardButtonStyle())
             .onHover { hovering = $0 }
-            .accessibilityHint("Shows the details")
-            if canJoin {
-                Button(rejoins ? "Rejoin" : event.joinLabel, action: join)
-                    .buttonStyle(UtilityButtonStyle(prominent: starting))
+            .accessibilityLabel([time, event.title, status].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityHint(isExpanded ? "Hides the details" : "Shows the details")
+            if let joinLabel {
+                Button(joinLabel, action: join)
+                    .buttonStyle(UtilityButtonStyle(prominent: prominent))
                     .fixedSize()
-                    .accessibilityLabel("\(rejoins ? "Rejoin" : event.joinLabel), \(event.title)")
+                    .accessibilityLabel("\(joinLabel), \(event.title)")
             }
         }
+        .frame(height: CalendarPane.rowHeight)
     }
 }
 
@@ -346,6 +385,7 @@ private struct DayStrip: View {
     let events: [UpcomingMeeting]
     let isToday: Bool
     let current: String?
+    let expanded: String?
     let open: (String) -> Void
 
     var body: some View {
@@ -383,6 +423,7 @@ private struct DayStrip: View {
     }
 
     private func fill(_ event: UpcomingMeeting, at now: Date) -> Double {
+        if event.key == expanded { return 1 }
         if isToday, event.isOver(at: now) { return 0.26 }
         return event.key == current || (event.start <= now && isToday) ? 0.95 : 0.6
     }
@@ -432,29 +473,29 @@ private struct DayStrip: View {
     }
 }
 
-/// Everything the calendar knows about one event.
+/// Everything the calendar knows about one event, unfolded below its row.
 private struct EventDetails: View {
-    @ObservedObject var calendar: MeetingCalendar
+    let calendar: MeetingCalendar
     let event: UpcomingMeeting
-    let back: () -> Void
+    let indent: CGFloat
     @State private var copied = false
 
-    private static let titleHeight: CGFloat = 38
+    private static let timesHeight: CGFloat = 14
     private static let guestsHeight: CGFloat = 32
     private static let placeHeight: CGFloat = 16
     private static let linksHeight: CGFloat = 26
-    private static let actionsHeight: CGFloat = 18
-    private static let spacing: CGFloat = 12
-    private static let notesLimit: CGFloat = 112
-    private static let indent: CGFloat = 28
+    private static let actionsHeight: CGFloat = 16
+    private static let spacing: CGFloat = 11
+    private static let bottom: CGFloat = 12
 
-    static func height(_ event: UpcomingMeeting) -> CGFloat {
-        let parts = [titleHeight, event.guests.isEmpty ? 0 : guestsHeight, event.location == nil ? 0 : placeHeight,
-                     event.notes.map(notesHeight) ?? 0, event.links.isEmpty ? 0 : linksHeight, actionsHeight].filter { $0 > 0 }
-        return parts.reduce(0, +) + spacing * CGFloat(parts.count - 1)
+    static func height(_ event: UpcomingMeeting, indent: CGFloat) -> CGFloat {
+        let parts = [timesHeight, event.guests.isEmpty ? 0 : guestsHeight, event.location == nil ? 0 : placeHeight,
+                     event.notes.map { notesHeight($0, indent: indent) } ?? 0, event.links.isEmpty ? 0 : linksHeight,
+                     actionsHeight].filter { $0 > 0 }
+        return parts.reduce(0, +) + spacing * CGFloat(parts.count - 1) + bottom
     }
 
-    private static func notesHeight(_ notes: String) -> CGFloat {
+    private static func notesHeight(_ notes: String, indent: CGFloat) -> CGFloat {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 2
         let width = IslandPresentation.dashboardWidth - IslandPresentation.contentInset * 2 - indent
@@ -462,113 +503,72 @@ private struct EventDetails: View {
             with: CGSize(width: width - 2, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: NSFont.systemFont(ofSize: 12), .paragraphStyle: style]
         )
-        return min(notesLimit, ceil(size.height) + 2)
+        return ceil(size.height) + 2
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Self.spacing) {
-            header
-            Group {
-                if !event.guests.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(event.guests.summary).font(.system(size: 12, weight: .medium))
-                        Text(event.guests.replies).font(IslandStyle.caption).foregroundStyle(IslandStyle.muted)
-                    }
+            Text("Until \(event.finish.formatted(date: .omitted, time: .shortened)), "
+                 + UpcomingMeeting.duration(Int(event.finish.timeIntervalSince(event.start) / 60)))
+                .font(IslandStyle.caption)
+                .foregroundStyle(IslandStyle.muted)
+                .frame(height: Self.timesHeight)
+            if !event.guests.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(event.guests.summary).font(.system(size: 12, weight: .medium))
+                    Text(event.guests.replies).font(IslandStyle.caption).foregroundStyle(IslandStyle.muted)
+                }
+                .lineLimit(1)
+                .frame(height: Self.guestsHeight)
+                .help(event.guests.map { "\($0.name)\($0.isOrganizer ? " (organizer)" : ""): \(Self.reply($0.reply))" }.joined(separator: "\n"))
+                .accessibilityElement(children: .combine)
+            }
+            if let location = event.location {
+                Text(location.replacingOccurrences(of: "\n", with: ", "))
+                    .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
-                    .frame(height: Self.guestsHeight, alignment: .top)
-                    .help(event.guests.map { "\($0.name)\($0.isOrganizer ? " (organizer)" : ""): \(Self.reply($0.reply))" }.joined(separator: "\n"))
-                    .accessibilityElement(children: .combine)
-                }
-                if let location = event.location {
-                    Text(location.replacingOccurrences(of: "\n", with: ", "))
-                        .font(.system(size: 12, weight: .medium))
-                        .lineLimit(1)
-                        .frame(height: Self.placeHeight)
-                        .help(location)
-                }
-                if let notes = event.notes {
-                    ScrollView {
-                        Text(notes)
-                            .font(.system(size: 12))
-                            .lineSpacing(2)
-                            .foregroundStyle(IslandStyle.text.opacity(0.8))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(height: Self.notesHeight(notes))
-                }
-                if !event.links.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(event.links, id: \.url) { link in
-                            Button { NSWorkspace.shared.open(link.url) } label: { Text(link.title).lineLimit(1) }
-                                .buttonStyle(UtilityButtonStyle())
-                                .help(link.url.absoluteString)
-                        }
-                    }
-                    .frame(height: Self.linksHeight)
-                }
-                HStack(spacing: 16) {
-                    if let url = event.joinURL {
-                        QuietTextButton(title: copied ? "Copied" : "Copy Link", small: true) { copy(url) }
-                    }
-                    if let map = event.mapURL {
-                        QuietTextButton(title: "Directions", small: true) { NSWorkspace.shared.open(map) }
-                    }
-                    Spacer()
-                    QuietTextButton(title: "Open in Calendar", small: true) { calendar.openInCalendar(event) }
-                }
-                .frame(height: Self.actionsHeight)
+                    .frame(height: Self.placeHeight)
+                    .help(location)
             }
-            .padding(.leading, Self.indent)
+            if let notes = event.notes {
+                Text(notes)
+                    .font(.system(size: 12))
+                    .lineSpacing(2)
+                    .foregroundStyle(IslandStyle.text.opacity(0.8))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: Self.notesHeight(notes, indent: indent), alignment: .top)
+            }
+            if !event.links.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(event.links, id: \.url) { link in
+                        Button { NSWorkspace.shared.open(link.url) } label: { Text(link.title).lineLimit(1) }
+                            .buttonStyle(UtilityButtonStyle())
+                            .help(link.url.absoluteString)
+                    }
+                }
+                .frame(height: Self.linksHeight)
+            }
+            HStack(spacing: 16) {
+                if let url = event.joinURL {
+                    // Closer to the start, Join is on the row itself.
+                    if event.start > .now, !calendar.isStarting(event), calendar.current?.key != event.key {
+                        QuietTextButton(title: event.joinLabel, small: true) { calendar.join(event) }
+                    }
+                    QuietTextButton(title: copied ? "Copied" : "Copy Link", small: true) { copy(url) }
+                }
+                if let map = event.mapURL {
+                    QuietTextButton(title: "Directions", small: true) { NSWorkspace.shared.open(map) }
+                }
+                QuietTextButton(title: calendar.opensInGoogle(event) ? "Open in Google" : "Open in Calendar", small: true) {
+                    calendar.openInCalendar(event)
+                }
+            }
+            .frame(height: Self.actionsHeight)
         }
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            Button(action: back) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(IslandStyle.muted)
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(IslandIconButtonStyle())
-            // The arrow lines up with the content above, rather than its hover area.
-            .padding(.horizontal, -6)
-            .padding(.trailing, 6)
-            .help("Back to the day")
-            .accessibilityLabel("Back to the day")
-            VStack(alignment: .leading, spacing: 2) {
-                Text(event.title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .help(event.title)
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text([Calendar.current.isDateInTomorrow(event.start) ? "Tomorrow" : nil, event.times, status(at: context.date)]
-                        .compactMap { $0 }.joined(separator: ", "))
-                        .font(IslandStyle.caption)
-                        .foregroundStyle(IslandStyle.muted)
-                }
-            }
-            .lineLimit(1)
-            Spacer(minLength: 5)
-            if event.joinURL != nil, !event.isOver(at: .now) {
-                let rejoins = calendar.current?.key == event.key
-                Button(rejoins ? "Rejoin" : event.joinLabel) { calendar.join(event) }
-                    .buttonStyle(UtilityButtonStyle(prominent: calendar.isStarting(event)))
-                    .fixedSize()
-            }
-        }
-        .frame(height: Self.titleHeight)
-    }
-
-    private func status(at now: Date) -> String? {
-        if event.isOver(at: now) { return "ended" }
-        if calendar.current?.key == event.key, event.start <= now { return "\(UpcomingMeeting.duration(event.minutesLeft(at: now))) left" }
-        let minutes = event.start.timeIntervalSince(now) / 60
-        if minutes > 60 { return nil }
-        let timing = event.timing(at: now)
-        return timing.prefix(1).lowercased() + timing.dropFirst()
+        .padding(.leading, indent)
+        .padding(.bottom, Self.bottom)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: Self.height(event, indent: indent), alignment: .top)
     }
 
     private func copy(_ url: URL) {

@@ -164,6 +164,56 @@ struct NextGameRow: View {
     }
 }
 
+/// Every battery worth seeing on one line, however many there are.
+struct BatteryStrip: View {
+    static let height: CGFloat = 24
+    let gauges: [BatteryGauge]
+
+    var body: some View {
+        HStack(spacing: 24) {
+            ForEach(gauges) { BatteryRing(gauge: $0).transition(.opacity) }
+            Spacer(minLength: 0)
+        }
+        .frame(height: Self.height)
+    }
+}
+
+private struct BatteryRing: View {
+    let gauge: BatteryGauge
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var color: Color { gauge.isLow ? IslandStyle.live : IslandStyle.text }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: gauge.icon)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 13.5, height: 10.5)
+                .frame(width: BatteryStrip.height, height: BatteryStrip.height)
+                .background {
+                    ZStack {
+                        Circle().stroke(IslandStyle.text.opacity(0.18), lineWidth: 2)
+                        Circle().trim(from: 0, to: Double(gauge.level ?? 0) / 100)
+                            .stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: gauge.level)
+                    }
+                    .padding(1)
+                }
+            Text(gauge.level.map { "\($0)%" } ?? "Connected")
+                .font(.system(size: 12, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .fixedSize()
+        }
+        .contentShape(Rectangle())
+        .help(gauge.label)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(gauge.label)
+    }
+}
+
 /// An icon and a line for the volume or brightness.
 struct LevelGauge: View {
     let level: SystemLevel

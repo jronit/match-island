@@ -108,7 +108,7 @@ final class IslandJobs: ObservableObject {
         if job.finished { jobs.removeAll { $0.id == job.id } } else { hiddenIDs.insert(job.id) }
     }
 
-    func showHiddenJobs() { hiddenIDs = [] }
+    func showHidden(_ job: Job) { hiddenIDs.remove(job.id) }
 
     /// The job the compact bar stands for.
     var foremost: Job? {

@@ -49,6 +49,14 @@ struct SportsTeam: Codable, Hashable, Sendable {
     var shortDisplayName: String? = nil
     var logo: URL? = nil
     var logos: [Logo]? = nil
+    /// The league it plays in, when known. That's how its logo is found in higher resolution.
+    var league: League? = nil
+
+    func inLeague(_ league: League) -> SportsTeam {
+        var team = self
+        team.league = league
+        return team
+    }
 
     var scoreName: String { shortDisplayName ?? displayName }
 
@@ -507,7 +515,7 @@ struct ESPNFeed: Sendable {
         let teams = envelope.sports.flatMap(\.leagues).flatMap(\.teams).map(\.team)
         guard !teams.isEmpty else { throw FeedError.unavailable }
         var seen: Set<String> = []
-        return teams.filter { seen.insert($0.followID(in: league)).inserted }
+        return teams.filter { seen.insert($0.followID(in: league)).inserted }.map { $0.inLeague(league) }
             .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
 
@@ -534,7 +542,7 @@ struct ESPNFeed: Sendable {
             return SportsGame(
                 eventID: event.id, league: league, startsAt: startsAt,
                 state: status.type.state, clock: clock ?? "",
-                home: .init(team: home.team, score: home.score), away: .init(team: away.team, score: away.score),
+                home: .init(team: home.team.inLeague(league), score: home.score), away: .init(team: away.team.inLeague(league), score: away.score),
                 scoringPlays: (competition.details ?? []).filter { $0.scoringPlay == true && $0.shootout != true }.map(\.play),
                 period: status.period, secondsLeft: status.clock,
                 betweenPeriods: ["STATUS_END_PERIOD", "STATUS_HALFTIME"].contains(status.type.name),
