@@ -245,14 +245,16 @@ final class MeetingCalendar: ObservableObject {
         return meetings.min { abs($0.start.timeIntervalSince(now)) < abs($1.start.timeIntervalSince(now)) }
     }
 
-    /// The rest of today, leaving out what already shows above it.
+    /// The rest of today, and a meeting starting just after midnight.
     var agenda: [UpcomingMeeting] {
-        let shown = Set(meetings.map(\.key))
-        return events.filter { Calendar.current.isDateInToday($0.start) && !shown.contains($0.key) }
+        events.filter { Calendar.current.isDateInToday($0.start) || isStarting($0) }
     }
 
+    /// Whether it's close enough to count down to.
+    func isStarting(_ event: UpcomingMeeting) -> Bool { meetings.contains { $0.key == event.key } }
+
     /// The next thing today that isn't close enough to show on its own.
-    var next: UpcomingMeeting? { agenda.first { $0.start > .now } }
+    var next: UpcomingMeeting? { agenda.first { $0.start > .now && !isStarting($0) } }
 
     var tomorrow: UpcomingMeeting? { events.first { Calendar.current.isDateInTomorrow($0.start) } }
 

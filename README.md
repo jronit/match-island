@@ -49,7 +49,7 @@ To use Spotify, play a track in the desktop app and allow the macOS Automation p
 
 Click the calendar in the open island, or go to **Settings → Meetings**, and choose **Connect Calendar**. It reads the accounts in the Mac’s Calendar app, so add Google or Outlook there first.
 
-The open island shows your next event today in one line. Click it, or the calendar button, for the rest of the day. Five minutes before a meeting, a countdown appears beside the camera. The island opens one minute before, and again at the start if you haven’t joined. Meetings that overlap each get their own row. Once you join, the meeting leaves the island; to rejoin, open today’s schedule. If you don’t join, it stays for up to 15 minutes, or five if it has no link.
+The calendar has one place in the open island, right below Spotify unless something more urgent goes first. It shows your next event today, or a meeting that’s about to start. Click the calendar button to expand it into the rest of the day, and again to close it. Five minutes before a meeting, a countdown appears beside the camera. The island opens one minute before, and again at the start if you haven’t joined. Meetings that overlap each get their own row. Once you join, the meeting leaves the island; to rejoin, open today’s schedule. If you don’t join, it stays for up to 15 minutes, or five if it has no link.
 
 **Join** looks for the meeting’s link in the event’s URL, location, and notes, including links rewritten by Outlook and other mail filters. Zoom and Teams links open in their apps when installed, and everything else opens in your browser. **Open Link** means the event only has some other web link.
 

@@ -67,10 +67,9 @@ struct NextEventRow: View {
     }
 }
 
-/// The rest of today, one line each.
+/// The rest of today, soonest first. Takes the place of the calendar's single row.
 struct AgendaPane: View {
     @ObservedObject var calendar: MeetingCalendar
-    @State private var timeWidth: CGFloat = 0
 
     var body: some View {
         let events = calendar.agenda
@@ -82,23 +81,25 @@ struct AgendaPane: View {
                     .disabled(calendar.requestingAccess)
             }
         } else if events.isEmpty {
-            message(calendar.meetings.isEmpty ? "Nothing left today" : "Nothing else today") {
+            message("Nothing left today") {
                 if let first = calendar.tomorrow {
-                    Text("Tomorrow starts at \(first.start.formatted(date: .omitted, time: .shortened))")
+                    Text("Tomorrow starts at \(Self.time(first))")
                         .font(IslandStyle.caption)
                         .foregroundStyle(IslandStyle.muted)
                         .fixedSize()
                         .help(first.title)
-                        .accessibilityLabel("Tomorrow starts with \(first.title), \(first.start.formatted(date: .omitted, time: .shortened))")
+                        .accessibilityLabel("Tomorrow starts with \(first.title), \(Self.time(first))")
                 }
             }
         } else {
-            TimelineView(.everyMinute) { context in
+            // Titles line up after the longest time.
+            let timeWidth = events.map { Self.width(of: Self.time($0)) }.max() ?? 0
+            // Counts down by the second only while something is about to start.
+            TimelineView(.periodic(from: .now, by: calendar.meetings.isEmpty ? 10 : 1)) { context in
                 ScrollView {
                     VStack(spacing: 0) {
-                        ForEach(events, id: \.key) { row($0, at: context.date) }
+                        ForEach(events, id: \.key) { row($0, timeWidth: timeWidth, at: context.date) }
                     }
-                    .onPreferenceChange(TimeWidth.self) { width in MainActor.assumeIsolated { timeWidth = width } }
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
@@ -106,23 +107,30 @@ struct AgendaPane: View {
         }
     }
 
-    private func row(_ event: UpcomingMeeting, at now: Date) -> some View {
-        let started = event.start <= now
+    private func row(_ event: UpcomingMeeting, timeWidth: CGFloat, at now: Date) -> some View {
+        let starting = calendar.isStarting(event), started = event.start <= now
         return HStack(spacing: 12) {
-            Text(started ? "Now" : event.start.formatted(date: .omitted, time: .shortened))
+            Text(Self.time(event))
                 .font(IslandStyle.caption)
-                .foregroundStyle(started ? IslandStyle.text : IslandStyle.muted)
+                .foregroundStyle(starting || started ? IslandStyle.text : IslandStyle.muted)
                 .fixedSize()
-                .background { GeometryReader { Color.clear.preference(key: TimeWidth.self, value: $0.size.width) } }
                 .frame(width: timeWidth, alignment: .leading)
-            Text(event.title)
-                .font(.system(size: 13, weight: .medium))
-                .lineLimit(1)
-                .help(event.title)
+            HStack(spacing: 8) {
+                Text(event.title)
+                    .font(.system(size: 13, weight: starting ? .semibold : .medium))
+                    .help(event.title)
+                if starting || started {
+                    Text(starting ? event.timing(at: now) : "Now")
+                        .font(IslandStyle.caption)
+                        .foregroundStyle(IslandStyle.muted)
+                        .fixedSize()
+                }
+            }
+            .lineLimit(1)
             Spacer(minLength: 0)
-            if started, event.joinURL != nil {
+            if starting || started, event.joinURL != nil {
                 Button(event.joinLabel) { calendar.join(event) }
-                    .buttonStyle(UtilityButtonStyle())
+                    .buttonStyle(UtilityButtonStyle(prominent: starting))
                     .fixedSize()
                     .accessibilityLabel("\(event.joinLabel), \(event.title)")
             } else if let place = event.service?.rawValue ?? event.location, !place.isEmpty {
@@ -149,10 +157,14 @@ struct AgendaPane: View {
         .frame(height: IslandPresentation.agendaRowHeight)
     }
 
-    /// Lines up the titles after the longest time.
-    private struct TimeWidth: PreferenceKey {
-        static let defaultValue: CGFloat = 0
-        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+    private static func time(_ event: UpcomingMeeting) -> String {
+        event.start.formatted(date: .omitted, time: .shortened)
+    }
+
+    private static func width(of time: String) -> CGFloat {
+        ceil((time as NSString).size(withAttributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        ]).width)
     }
 }
 

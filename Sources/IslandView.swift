@@ -119,7 +119,7 @@ final class IslandPresentation: ObservableObject {
     static let playHeight: CGFloat = 22
     static let nextGameHeight: CGFloat = 22
     static let gameSpacing: CGFloat = 17
-    static let agendaRowHeight: CGFloat = 28
+    static let agendaRowHeight: CGFloat = 32
 
     /// Five lines, then it scrolls. A line showing halfway says there's more.
     static func agendaHeight(_ count: Int) -> CGFloat {
@@ -231,19 +231,20 @@ struct IslandView: View {
             && jobs.shown.isEmpty
     }
 
-    private enum DashboardSection { case music, shelf, meeting, jobs, timer, games, nextEvent, nextGame, agenda, mirror }
+    private enum DashboardSection { case music, shelf, calendar, jobs, timer, games, nextGame, mirror }
 
     /// Spotify first, then the item that was urgent on opening, then the usual order.
     private var sections: [DashboardSection] {
-        if presentation.utility == .mirror { return calendar.meetings.isEmpty ? [.mirror] : [.meeting, .mirror] }
+        if presentation.utility == .mirror { return calendar.meetings.isEmpty ? [.mirror] : [.calendar, .mirror] }
         var sections: [DashboardSection] = []
         if spotify.track != nil { sections.append(.music) }
-        if !calendar.meetings.isEmpty { sections.append(.meeting) }
+        // Always in this one place: the nearest meeting or next event, or the whole day.
+        if !calendar.meetings.isEmpty || calendar.next != nil || presentation.utility == .agenda { sections.append(.calendar) }
         if !jobs.shown.isEmpty { sections.append(.jobs) }
         if presentation.timerSetupOpen || timers.session != nil { sections.append(.timer) }
         if !sports.expandedGames.isEmpty { sections.append(.games) }
         let first: DashboardSection? = switch presentation.lifted {
-        case .meeting: .meeting
+        case .meeting: .calendar
         case .timer: .timer
         case .job: .jobs
         case .game: .games
@@ -253,11 +254,9 @@ struct IslandView: View {
             let section = sections.remove(at: index)
             sections.insert(section, at: sections.first == .music ? 1 : 0)
         }
-        if calendar.next != nil, presentation.utility != .agenda { sections.append(.nextEvent) }
         if sports.expandedGames.isEmpty, sports.nextGame != nil { sections.append(.nextGame) }
         // Opens right above its icon, so it appears under the pointer and nothing above it moves.
         if presentation.utility == .shelf { sections.append(.shelf) }
-        if presentation.utility == .agenda { sections.append(.agenda) }
         return sections
     }
 
@@ -582,17 +581,21 @@ struct IslandView: View {
         case .shelf:
             ShelfPane(shelf: shelf, clipboard: clipboard, showsClipboard: $presentation.showsClipboard,
                       isReceiving: presentation.shelfReceiving)
-        case .meeting:
-            VStack(spacing: IslandPresentation.jobSpacing) {
-                ForEach(calendar.meetings, id: \.key) { meeting in
-                    MeetingRow(meeting: meeting) { calendar.join(meeting) }
-                        .modifier(Highlight(active: isHighlighted(.meeting) && meeting.key == calendar.meeting?.key))
-                        .modifier(Closable(label: "Hide \(meeting.title)") { calendar.hide(meeting) })
+        case .calendar:
+            if presentation.utility == .agenda {
+                AgendaPane(calendar: calendar).transition(.opacity)
+            } else if !calendar.meetings.isEmpty {
+                VStack(spacing: IslandPresentation.jobSpacing) {
+                    ForEach(calendar.meetings, id: \.key) { meeting in
+                        MeetingRow(meeting: meeting) { calendar.join(meeting) }
+                            .modifier(Highlight(active: isHighlighted(.meeting) && meeting.key == calendar.meeting?.key))
+                            .modifier(Closable(label: "Hide \(meeting.title)") { calendar.hide(meeting) })
+                    }
                 }
+                .transition(.opacity)
+            } else if let event = calendar.next {
+                NextEventRow(event: event) { setUtility(.agenda) }.transition(.opacity)
             }
-        case .nextEvent:
-            if let event = calendar.next { NextEventRow(event: event) { setUtility(.agenda) } }
-        case .agenda: AgendaPane(calendar: calendar)
         case .timer:
             if presentation.timerSetupOpen {
                 TimerSetup { kind, minutes in

@@ -833,11 +833,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } + IslandPresentation.gameSpacing * CGFloat(max(0, games.count - 1))
         let timerHeight = presentation.timerSetupOpen ? IslandPresentation.timerSetupHeight
             : (timers.session == nil ? 0 : IslandPresentation.activityHeight)
+        let calendarHeight = if presentation.utility == .agenda {
+            IslandPresentation.agendaHeight(calendar.hasAccess ? calendar.agenda.count : 1)
+        } else if !calendar.meetings.isEmpty {
+            IslandPresentation.jobsHeight(calendar.meetings.count)
+        } else {
+            calendar.next == nil ? 0 : IslandPresentation.nextGameHeight
+        }
         let fixedHeight = IslandPresentation.controlsHeight + IslandPresentation.bottomPadding
             + (hasMusic ? IslandPresentation.musicHeight + spacing : 0)
-            + (calendar.meetings.isEmpty ? 0 : IslandPresentation.jobsHeight(calendar.meetings.count) + spacing)
-            + (presentation.utility == .agenda ? IslandPresentation.agendaHeight(calendar.hasAccess ? calendar.agenda.count : 1) + spacing
-               : (calendar.next == nil ? 0 : IslandPresentation.nextGameHeight + spacing))
+            + (calendarHeight == 0 ? 0 : calendarHeight + spacing)
             + (jobs.shown.isEmpty ? 0 : IslandPresentation.jobsHeight(jobs.visible.count) + spacing)
             + (timerHeight == 0 ? 0 : timerHeight + spacing)
             + (presentation.utility == .shelf ? IslandPresentation.shelfHeight + spacing : 0)
