@@ -106,8 +106,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var resizeTask: Task<Void, Never>?
     private var shownAlertID: String?
     private var pointerAtAlert: CGPoint?
-    /// The pointer was on the bar when an alert was dismissed there. That shouldn't open the dashboard.
-    private var dismissedAlert = false
+    /// The pointer was on the bar when an alert or timer was closed there. That shouldn't open the dashboard.
+    private var closedUnderPointer = false
     private var jobsWereShown = false
     private var urgencyCheckedAt: TimeInterval = 0
 
@@ -316,7 +316,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func replayGoal() { sports.replayGoal() }
 
     @objc private func showSettings() { openSettingsWindow(section: .general) }
-    @objc private func showSports() { openSettingsWindow(section: .games) }
+    @objc private func showSports() {
+        presentation.gamesPath = []
+        openSettingsWindow(section: .games)
+    }
+
+    private func showGame(_ game: SportsGame) {
+        presentation.gamesPath = [.game(game)]
+        if !presentation.pinned {
+            dashboardOpen = false
+            closeDashboardOptions()
+        }
+        alerts.dismiss()
+        syncPanel()
+        openSettingsWindow(section: .games)
+    }
+
+    /// A closed window keeps its pages, and an open game page would keep refreshing.
+    private func settingsClosed() {
+        presentation.gamesPath = []
+        presentation.followingPath.removeAll { if case .game = $0 { true } else { false } }
+    }
 
     private func openSettingsWindow(section: IslandSettings.Section) {
         presentation.settingsSection = section
@@ -344,6 +364,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.isRestorable = false
             window.center()
             settingsWindow = window
+            NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
+                .sink { [weak self] _ in self?.settingsClosed() }
+                .store(in: &subscriptions)
         }
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
@@ -382,6 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             shelf: shelf, clipboard: clipboard, mirror: mirror, alerts: alerts, presentation: presentation,
             openSettings: { [weak self] in self?.showSettings() },
             openSports: { [weak self] in self?.showSports() },
+            openGame: { [weak self] game in self?.showGame(game) },
             setDashboardExpanded: { [weak self] expanded in self?.setDashboardExpanded(expanded) },
             setTimerSetup: { [weak self] open in
                 self?.presentation.timerSetupOpen = open
@@ -407,7 +431,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 self.alerts.dismiss()
                 self.syncPanel()
-                self.dismissedAlert = self.presentation.layout.mode == .compact
+                self.closedUnderPointer = self.presentation.layout.mode == .compact
+            },
+            endTimer: { [weak self] in
+                guard let self else { return }
+                self.timers.dismiss()
+                self.syncPanel()
+                self.closedUnderPointer = true
             },
             hideIsland: { [weak self] in self?.setVisibility(false) },
             quit: { NSApp.terminate(nil) }
@@ -507,8 +537,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let wantsDashboard = dashboard
             ? insideDashboard || besideDashboard || previousDashboardFrame != nil
             : triggerArea.contains(pointer) && !overMusic && !overTimer && !resting
-                && !dismissedAlert && !(layout.mode == .alert && layout.alertCloseFrame.contains(pointer))
-        if dismissedAlert, layout.mode != .compact || !layout.frame.contains(pointer) { dismissedAlert = false }
+                && !closedUnderPointer && !(layout.mode == .alert && layout.alertCloseFrame.contains(pointer))
+        if closedUnderPointer, layout.mode != .compact || !layout.frame.contains(pointer) { closedUnderPointer = false }
         let now = ProcessInfo.processInfo.systemUptime
         if now - urgencyCheckedAt > 0.5 {
             urgencyCheckedAt = now
@@ -656,7 +686,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var ranked: [(item: CompactItem, rank: Int)] = []
         if let job = jobs.foremost { ranked.append((.job, job.state == .needsYou ? 0 : (job.finished ? 3 : 5))) }
         if let meeting = calendar.meeting { ranked.append((.meeting, calendar.joined.contains(meeting.key) ? 6 : 1)) }
-        if let session = timers.session { ranked.append((.timer, session.finished ? 2 : 4)) }
+        if let session = timers.session { ranked.append((.timer(paused: session.paused), session.finished ? 2 : 4)) }
         return ranked.sorted { $0.rank < $1.rank }.map(\.item)
     }
 

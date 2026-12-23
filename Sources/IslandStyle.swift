@@ -43,6 +43,13 @@ struct TeamMark: View {
     }
 }
 
+/// For a whole row that can be clicked. It only dims while pressed.
+struct CardButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
 struct UtilityButtonStyle: ButtonStyle {
     var prominent = false
 

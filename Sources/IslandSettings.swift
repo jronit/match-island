@@ -36,7 +36,7 @@ struct IslandSettings: View {
             .toolbar(removing: .sidebarToggle)
         } detail: {
             switch presentation.settingsSection {
-            case .games: GamesBoard(sports: sports)
+            case .games: GamesBoard(sports: sports, path: $presentation.gamesPath)
             case .following:
                 FollowingPage(sports: sports, directory: directory, path: $presentation.followingPath)
             case .general:

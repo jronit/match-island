@@ -60,7 +60,20 @@ struct FixtureList: View {
     }
 }
 
+private struct OpenGameKey: EnvironmentKey {
+    static let defaultValue: @MainActor (SportsGame) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    /// Opens a game's page on the stack that a row is in.
+    var openGame: @MainActor (SportsGame) -> Void {
+        get { self[OpenGameKey.self] }
+        set { self[OpenGameKey.self] = newValue }
+    }
+}
+
 struct GameRow: View {
+    @Environment(\.openGame) private var openGame
     @ObservedObject var sports: LiveSports
     let game: SportsGame
     var showsLeague = false
@@ -68,6 +81,22 @@ struct GameRow: View {
 
     var body: some View {
         let match = sports.liveGames.first { $0.id == game.id } ?? game
+        HStack(spacing: 14) {
+            Button { openGame(match) } label: {
+                summary(match).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows the box score and more")
+            follow(match).frame(width: FollowButton.width)
+            Button { openGame(match) } label: { DisclosureArrow().frame(height: 22).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func summary(_ match: SportsGame) -> some View {
         HStack(spacing: 14) {
             VStack(spacing: 5) {
                 side(match.home, against: match.away, in: match)
@@ -83,9 +112,7 @@ struct GameRow: View {
                     .frame(maxWidth: 110, alignment: .trailing)
             }
             status(match).frame(width: 74, alignment: .trailing)
-            follow(match).frame(width: FollowButton.width)
         }
-        .padding(.vertical, 2)
     }
 
     private func side(_ side: GameSide, against other: GameSide, in match: SportsGame) -> some View {

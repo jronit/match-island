@@ -3,6 +3,7 @@ import SwiftUI
 enum FollowingRoute: Hashable {
     case league(League)
     case team(id: FollowedTeam.ID)
+    case game(SportsGame)
 }
 
 /// Team lists load once per league and are shared by browsing, search, and logos.
@@ -97,9 +98,12 @@ struct FollowingPage: View {
                     if let team = directory.followedTeam(id, in: sports.preferences) {
                         TeamPage(sports: sports, team: team)
                     }
+                case .game(let game):
+                    GamePage(sports: sports, game: game)
                 }
             }
         }
+        .environment(\.openGame) { path.append(.game($0)) }
         .task(id: sports.preferences.teams.map(\.id)) {
             await directory.load(sports.preferences.teams.compactMap(\.league), from: sports.feed)
         }
@@ -351,10 +355,8 @@ private struct BrowseRow<Label: View, Trailing: View>: View {
             .accessibilityLabel("Browse \(name)")
             trailing
             Button(action: open) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: DisclosureSpace.width, height: 22)
+                DisclosureArrow()
+                    .frame(height: 22)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -364,8 +366,19 @@ private struct BrowseRow<Label: View, Trailing: View>: View {
     }
 }
 
+/// Marks a row that opens another page.
+struct DisclosureArrow: View {
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.tertiary)
+            .frame(width: DisclosureSpace.width)
+            .accessibilityHidden(true)
+    }
+}
+
 /// Keeps follow buttons aligned in rows that don't open another page.
-private struct DisclosureSpace: View {
+struct DisclosureSpace: View {
     static let width: CGFloat = 10
     var body: some View { Color.clear.frame(width: Self.width, height: 1) }
 }

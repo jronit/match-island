@@ -43,7 +43,7 @@ struct JobRow: View {
     var body: some View {
         if let open {
             Button(action: open) { card.contentShape(Rectangle()) }
-                .buttonStyle(CardStyle())
+                .buttonStyle(CardButtonStyle())
                 .onHover { hovering = $0 }
                 .accessibilityHint("Opens its app")
         } else {
@@ -85,12 +85,6 @@ struct JobRow: View {
             }
             .frame(height: detailLines == 1 ? IslandPresentation.activityHeight
                    : IslandPresentation.jobAlertHeight(for: job.detail))
-        }
-    }
-
-    private struct CardStyle: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
         }
     }
 }

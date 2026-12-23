@@ -2,6 +2,7 @@ import SwiftUI
 
 struct GamesBoard: View {
     @ObservedObject var sports: LiveSports
+    @Binding var path: [FollowingRoute]
 
     @State private var day = Calendar.current.startOfDay(for: .now)
     @State private var weekAnchor = Calendar.current.startOfDay(for: .now)
@@ -39,7 +40,7 @@ struct GamesBoard: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 dayStrip
                 schedule
@@ -48,6 +49,9 @@ struct GamesBoard: View {
                 FeedStatusBar(sports: sports)
             }
             .navigationTitle("Games")
+            .navigationDestination(for: FollowingRoute.self) { route in
+                if case .game(let game) = route { GamePage(sports: sports, game: game) }
+            }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Picker("Leagues", selection: $sport) {
@@ -68,6 +72,7 @@ struct GamesBoard: View {
                 }
             }
         }
+        .environment(\.openGame) { path.append(.game($0)) }
     }
 
     private var dayStrip: some View {

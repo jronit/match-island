@@ -38,8 +38,8 @@ struct League: Identifiable, Hashable, Codable, Sendable {
     var teamScope: String { sport == .soccer ? sport.id : id }
 }
 
-struct SportsTeam: Codable, Equatable, Sendable {
-    struct Logo: Codable, Equatable, Sendable {
+struct SportsTeam: Codable, Hashable, Sendable {
+    struct Logo: Codable, Hashable, Sendable {
         let href: URL
     }
 
@@ -174,12 +174,12 @@ struct SportsPreferences: Codable, Equatable {
     }
 }
 
-struct GameSide: Equatable, Sendable {
+struct GameSide: Hashable, Sendable {
     let team: SportsTeam
     let score: Int?
 }
 
-struct GamePlay: Equatable, Sendable {
+struct GamePlay: Hashable, Sendable {
     let teamID: String?
     let player: String?
     let clock: String?
@@ -187,7 +187,7 @@ struct GamePlay: Equatable, Sendable {
     var kind: String? = nil
 }
 
-struct SportsGame: Identifiable, Equatable, Sendable {
+struct SportsGame: Identifiable, Hashable, Sendable {
     let eventID: String
     let league: League
     let startsAt: Date
@@ -381,6 +381,11 @@ struct ESPNFeed: Sendable {
         let data = try await get("summary", in: game.league,
                                  query: [.init(name: "event", value: game.eventID)], timeout: 3)
         return try ScoringDetails.decode(data, game: game, previous: previous)
+    }
+
+    func details(for game: SportsGame) async throws -> GameDetails {
+        let data = try await get("summary", in: game.league, query: [.init(name: "event", value: game.eventID)])
+        return try GameDetails.decode(data, for: game)
     }
 
     static func decodeTeams(_ data: Data, league: League) throws -> [SportsTeam] {

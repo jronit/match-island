@@ -40,15 +40,17 @@ final class IslandPresentation: ObservableObject {
         }
 
         var timerControlFrame: CGRect {
-            let x: CGFloat
-            if let index = trailing.firstIndex(of: .timer) {
+            let x: CGFloat, item: CompactItem
+            if let index = trailing.firstIndex(where: \.isTimer) {
+                item = trailing[index]
                 x = frame.maxX - scoreEdgeInset - IslandPresentation.width(of: trailing[index...])
-            } else if let index = leading.firstIndex(of: .timer) {
+            } else if let index = leading.firstIndex(where: \.isTimer) {
+                item = leading[index]
                 x = frame.minX + leadingWing - IslandPresentation.width(of: leading[index...])
             } else {
                 return .null
             }
-            return CGRect(x: x, y: barFrame.minY, width: CompactItem.timer.width, height: barHeight)
+            return CGRect(x: x, y: barFrame.minY, width: item.width, height: barHeight)
         }
     }
 
@@ -72,6 +74,7 @@ final class IslandPresentation: ObservableObject {
     @Published var timerSetupOpen = false
     @Published var settingsSection: IslandSettings.Section = .general
     @Published var followingPath: [FollowingRoute] = []
+    @Published var gamesPath: [FollowingRoute] = []
     @Published var catchUpGameID: SportsGame.ID?
     @Published var utility: Utility?
     /// Keeps the dashboard open after the pointer leaves.
@@ -148,14 +151,25 @@ final class IslandPresentation: ObservableObject {
 
 /// Something the compact island can show beside the camera.
 enum CompactItem: Hashable {
-    case music, game(SportsGame.ID), job, meeting, timer
+    case music, game(SportsGame.ID), job, meeting, timer(paused: Bool)
+
+    static let endButtonWidth: CGFloat = 24
+
+    var isTimer: Bool {
+        if case .timer = self { return true }
+        return false
+    }
+
+    /// Pausing changes a timer's width but not its identity.
+    var slot: CompactItem { isTimer ? .timer(paused: false) : self }
 
     var width: CGFloat {
         switch self {
         case .music: 88
         case .game: 110
         case .job: 94
-        case .meeting, .timer: 62
+        case .meeting: 62
+        case .timer(let paused): 62 + (paused ? Self.endButtonWidth : 0)
         }
     }
 }
@@ -173,6 +187,7 @@ struct IslandView: View {
     @ObservedObject var presentation: IslandPresentation
     let openSettings: () -> Void
     let openSports: () -> Void
+    let openGame: (SportsGame) -> Void
     let setDashboardExpanded: (Bool) -> Void
     let setTimerSetup: (Bool) -> Void
     let setUtility: (IslandPresentation.Utility?) -> Void
@@ -180,6 +195,7 @@ struct IslandView: View {
     let setCatchUpGame: (SportsGame.ID?) -> Void
     let togglePowerOptions: () -> Void
     let dismissAlert: () -> Void
+    let endTimer: () -> Void
     let hideIsland: () -> Void
     let quit: () -> Void
     @State private var shelfHover: Task<Void, Never>?
@@ -196,7 +212,7 @@ struct IslandView: View {
 
     private enum DashboardSection { case music, shelf, meeting, jobs, timer, games, mirror }
 
-    /// The usual order, with the item that was urgent on opening moved to the top.
+    /// Spotify first, then the item that was urgent on opening, then the usual order.
     private var sections: [DashboardSection] {
         if presentation.utility == .mirror { return calendar.meeting == nil ? [.mirror] : [.meeting, .mirror] }
         var sections: [DashboardSection] = []
@@ -213,7 +229,8 @@ struct IslandView: View {
         case nil: nil
         }
         if let first, let index = sections.firstIndex(of: first) {
-            sections.insert(sections.remove(at: index), at: 0)
+            let section = sections.remove(at: index)
+            sections.insert(section, at: sections.first == .music ? 1 : 0)
         }
         // Opens right above its icon, so it appears under the pointer and nothing above it moves.
         if presentation.utility == .shelf { sections.append(.shelf) }
@@ -319,7 +336,7 @@ struct IslandView: View {
 
     private var albumTint: Color { spotify.light?.tint ?? IslandStyle.text }
 
-    /// Lights the player from its cover. Stays off when something urgent has taken the top spot.
+    /// Lights the player from its cover.
     @ViewBuilder private var albumGlow: some View {
         if let light = spotify.light, layout.mode == .dashboard, sections.first == .music {
             AlbumGlow(light: light)
@@ -337,7 +354,7 @@ struct IslandView: View {
         HStack(spacing: 0) {
             HStack(spacing: IslandPresentation.itemSpacing) {
                 Spacer(minLength: 0)
-                ForEach(layout.leading, id: \.self) { item in
+                ForEach(layout.leading, id: \.slot) { item in
                     compactItem(item).frame(width: item.width).transition(.opacity)
                 }
             }
@@ -348,7 +365,7 @@ struct IslandView: View {
                 .accessibilityHidden(true)
 
             HStack(spacing: IslandPresentation.itemSpacing) {
-                ForEach(layout.trailing, id: \.self) { item in
+                ForEach(layout.trailing, id: \.slot) { item in
                     // A score gives up space first, to clear the menu bar icon.
                     if case .game = item {
                         compactItem(item).frame(maxWidth: .infinity).transition(.opacity)
@@ -401,26 +418,38 @@ struct IslandView: View {
                         .accessibilityLabel("\(meeting.title), \(meeting.countdown(at: context.date))")
                 }
             }
-        case .timer:
+        case .timer(let paused):
             if let session = timers.session {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    if session.finished {
-                        compactBadge("checkmark.circle", "Done", color: compactColor(item))
-                            .accessibilityLabel("\(session.kind.rawValue) complete")
-                    } else {
-                        Button(action: timers.togglePause) {
-                            compactBadge(session.paused ? "pause.fill" : session.kind.icon,
-                                         session.countdown(at: context.date), color: compactColor(item))
-                                .frame(maxWidth: .infinity, minHeight: 24)
-                                .contentShape(Rectangle())
+                // The end button goes on the outside, so the time stays under the pointer.
+                let onLeft = layout.leading.contains(item)
+                HStack(spacing: 0) {
+                    if paused, onLeft { endTimerButton(session) }
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        if session.finished {
+                            compactBadge("checkmark.circle", "Done", color: compactColor(item))
+                                .accessibilityLabel("\(session.kind.rawValue) complete")
+                        } else {
+                            Button(action: timers.togglePause) {
+                                compactBadge(session.paused ? "play.fill" : session.kind.icon,
+                                             session.countdown(at: context.date), color: compactColor(item))
+                                    .frame(maxWidth: .infinity, minHeight: 24)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(IslandIconButtonStyle())
+                            .accessibilityLabel(session.paused ? "Resume \(session.kind.rawValue)" : "Pause \(session.kind.rawValue)")
+                            .accessibilityValue(session.countdown(at: context.date))
                         }
-                        .buttonStyle(IslandIconButtonStyle())
-                        .accessibilityLabel(session.paused ? "Resume \(session.kind.rawValue)" : "Pause \(session.kind.rawValue)")
-                        .accessibilityValue(session.countdown(at: context.date))
                     }
+                    if paused, !onLeft { endTimerButton(session) }
                 }
             }
         }
+    }
+
+    private func endTimerButton(_ session: TimerSession) -> some View {
+        CloseButton(label: "End \(session.kind.rawValue)", action: endTimer)
+            .frame(width: CompactItem.endButtonWidth, height: 24)
+            .transition(.opacity)
     }
 
     private func musicControls(_ track: Track) -> some View {
@@ -619,9 +648,10 @@ struct IslandView: View {
         .frame(height: IslandPresentation.gameHeight(hasPlay: play != nil, catchUpCount: recent?.count), alignment: .top)
         .contentShape(Rectangle())
 
-        return card
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(game.matchup)
+        return Button { if !game.isReplay { openGame(game) } } label: { card }
+            .buttonStyle(CardButtonStyle())
+            .accessibilityLabel("\(game.matchup), \(game.score)")
+            .accessibilityHint("Shows the box score and more")
             .accessibilityAction(named: Text(recent == nil ? "Show recent scoring plays" : "Hide recent scoring plays")) {
                 if game.isLive { setCatchUpGame(recent == nil ? game.id : nil) }
             }
@@ -655,7 +685,8 @@ struct IslandView: View {
                 .foregroundStyle(game.isLive && !delayed ? IslandStyle.live : IslandStyle.muted)
                 .frame(height: 19)
             Text(game.isReplay ? "Replay" : (delayed ? "Feed delayed" : game.league.name))
-                .foregroundStyle(IslandStyle.muted)
+                // Brightens under the pointer to show that the game can be clicked.
+                .foregroundStyle(hoveredGameID == game.id && !game.isReplay ? IslandStyle.text : IslandStyle.muted)
                 .frame(height: 19)
         }
         .font(IslandStyle.caption)
@@ -701,7 +732,12 @@ struct IslandView: View {
         case .meeting(let meeting): MeetingRow(meeting: meeting) { calendar.join(meeting) }
         case .timer(let session): timerRow(session)
         case .job(let job): jobRow(job, detailLines: 2)
-        case .goal(let moment): scoreAlert(moment)
+        case .goal(let moment):
+            Button { if !moment.game.isReplay { openGame(moment.game) } } label: {
+                scoreAlert(moment).contentShape(Rectangle())
+            }
+            .buttonStyle(CardButtonStyle())
+            .accessibilityHint("Shows the box score and more")
         }
     }
 
