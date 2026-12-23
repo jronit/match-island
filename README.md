@@ -49,7 +49,7 @@ To use Spotify, play a track in the desktop app and allow the macOS Automation p
 
 The volume, mute, and brightness keys show a small level beside the camera instead of the macOS pop-up. It takes the place of the score for a moment, or sits in the top row while the island is open. Click **Allow Access…** beside **Settings → General → Volume and Brightness** and turn on Match Island under Accessibility. The app uses that access only to handle these keys; it never sees typing. Hold Shift and Option for smaller steps.
 
-The keys work the usual macOS way while the island is hidden, and for speakers or displays the app can’t adjust. Brightness relies on a private macOS framework, so an update could break it. If that framework is missing, those keys go back to macOS. Each local build counts as a new app to macOS, so after rebuilding you may need to remove Match Island from the Accessibility list and allow it again.
+The keys work the usual macOS way while the island is hidden, and for speakers or displays the app can’t adjust. Brightness relies on a private macOS framework, so an update could break it. If that framework is missing, those keys go back to macOS. `build.sh` signs the app so macOS recognizes it by its identifier, which keeps permissions after a rebuild. Another program on your Mac could claim that identifier and get the same access, so sign with a real certificate before sharing the app.
 
 When wireless headphones connect, the bar briefly shows them with their battery, if macOS reports it. For earbuds, that’s the lower of the two. It also shows this Mac’s battery when it drops to 20% and 10%. These wait until any alert or the open island closes. Turn them off with **Headphones and Battery** in **General**.
 
