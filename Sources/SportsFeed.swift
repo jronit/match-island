@@ -122,6 +122,13 @@ struct SportsPreferences: Codable, Equatable {
     var alerts: ScoreAlerts = .keyMoments
     // Optional so existing settings written before game follows still decode.
     private var gameFollows: GameFollows?
+    private var pregame: Bool?
+
+    /// Alerts before a followed team or game starts.
+    var pregameAlerts: Bool {
+        get { pregame ?? true }
+        set { pregame = newValue }
+    }
 
     var individualGames: [SportsGame.ID: FollowedGame] { gameFollows?.followed ?? [:] }
 
@@ -196,6 +203,16 @@ struct SportsGame: Identifiable, Hashable, Sendable {
     let home: GameSide
     let away: GameSide
     let scoringPlays: [GamePlay]
+    var period: Int? = nil
+    var secondsLeft: Double? = nil
+    /// Halftime, or the break after any other period.
+    var betweenPeriods = false
+    /// Played to the end, unlike a postponed game.
+    var isFinal = false
+    var winnerID: String? = nil
+    var redCards: [GamePlay] = []
+    /// The day is set but not the time.
+    var timeUnknown = false
 
     var id: String { "\(league.id):\(eventID)" }
     var isLive: Bool { state == "in" }
@@ -204,12 +221,99 @@ struct SportsGame: Identifiable, Hashable, Sendable {
     var matchup: String { "\(home.team.displayName) vs \(away.team.displayName)" }
 }
 
+/// What makes a moment worth an alert, beyond a goal or touchdown.
+private extension SportsGame {
+    /// Quarters in a basketball or football game, or innings in baseball.
+    var regulation: Int { league.sport == .baseball ? 9 : 4 }
+    var hasClock: Bool { league.sport == .basketball || league.sport == .football }
+    /// One possession in football, and about two in basketball.
+    var closeMargin: Int { league.sport == .football ? 8 : 5 }
+    var margin: Int { (home.score ?? 0) - (away.score ?? 0) }
+
+    /// How many quarters are over. The last one isn't until the game is final, unless it goes to overtime.
+    var finishedQuarters: Int? {
+        guard hasClock, let period, period > 0 else { return nil }
+        if state == "post" { return isFinal ? period : nil }
+        guard isLive else { return 0 }
+        return betweenPeriods && (period < regulation || margin == 0) ? period : period - 1
+    }
+
+    var inFinalMinutes: Bool {
+        guard hasClock, isLive, !betweenPeriods, let period, let secondsLeft else { return false }
+        return period >= regulation && secondsLeft <= 120
+    }
+
+    var isCloseFinish: Bool { inFinalMinutes && (secondsLeft ?? 0) > 0 && abs(margin) <= closeMargin }
+
+    var standing: String {
+        if league.sport == .soccer {
+            if isFinal, margin == 0 {
+                return [home.team, away.team].first { $0.id == winnerID }.map { "\($0.scoreName) win on penalties" } ?? "It ends in a draw"
+            }
+            return margin == 0 ? "All level" : "\(leader.scoreName) \(isFinal ? "win" : "lead")"
+        }
+        return margin == 0 ? "Tied at \(home.score ?? 0)" : "\(leader.scoreName) \(isFinal ? "win" : "lead") by \(abs(margin))"
+    }
+
+    private var leader: SportsTeam { margin > 0 ? home.team : away.team }
+
+    var timeLeft: String {
+        let seconds = Int((secondsLeft ?? 0).rounded(.up))
+        return String(format: "%d:%02d left", seconds / 60, seconds % 60)
+    }
+
+    /// The name of a break or final score that's worth an alert, if this is the first look at it.
+    func notableEnd(after old: SportsGame, scored: Bool) -> String? {
+        if isFinal, !old.isFinal {
+            switch league.sport {
+            case .soccer: return "Full time"
+            case .hockey: return nil
+            case .football where abs(margin) > closeMargin: return nil
+            case .baseball: return (period ?? 0) > regulation ? "Final in \(period ?? 0) innings" : "Final"
+            default: return (period ?? 0) > regulation ? "Final in overtime" : "Final"
+            }
+        }
+        if league.sport == .soccer {
+            // The goal matters more if both arrive together.
+            return betweenPeriods && !old.betweenPeriods && !scored ? "Halftime" : nil
+        }
+        guard let finished = finishedQuarters, let before = old.finishedQuarters, finished > before else { return nil }
+        if finished == regulation { return "Going to overtime" }
+        if finished > regulation { return "Another overtime" }
+        guard league.sport == .basketball else { return nil }
+        return finished == 2 ? "Halftime" : "End of \(finished == 1 ? "1st" : "3rd") quarter"
+    }
+
+    /// The first sending-off that wasn't there before.
+    func newRedCard(since old: SportsGame) -> GamePlay? {
+        redCards.count > old.redCards.count ? redCards.max { ($0.seconds ?? 0) < ($1.seconds ?? 0) } : nil
+    }
+
+    func isKeyScore(from old: SportsGame) -> Bool {
+        let leadChanged = old.margin.signum() != margin.signum()
+        switch league.sport {
+        case .soccer, .hockey: return true
+        case .basketball: return leadChanged && inFinalMinutes
+        case .football:
+            let most = max((home.score ?? 0) - (old.home.score ?? 0), (away.score ?? 0) - (old.away.score ?? 0))
+            return most >= 6 || (leadChanged && inFinalMinutes)
+        // Early lead changes come and go.
+        case .baseball: return leadChanged && (period ?? regulation) >= 7
+        }
+    }
+}
+
 struct ScoreMoment: Equatable {
+    enum Kind { case play, periodEnd, redCard, closeFinish }
+
+    /// Only a play can be replaced by a description of who scored.
+    var kind = Kind.play
     let game: SportsGame
     let title: String
     let detail: String
 
     init(replay: ScoreMoment) {
+        kind = replay.kind
         game = replay.game
         title = replay.title
         detail = replay.detail.replacingOccurrences(of: replay.game.league.name, with: "Replay")
@@ -227,21 +331,27 @@ struct ScoreMoment: Equatable {
               let home = new.home.score, let away = new.away.score else { return nil }
         let previousHome = old.home.score ?? 0
         let previousAway = old.away.score ?? 0
-        guard home >= previousHome, away >= previousAway,
-              home > previousHome || away > previousAway else { return nil }
+        let scored = home >= previousHome && away >= previousAway && (home > previousHome || away > previousAway)
 
         if alerts == .keyMoments {
-            switch new.league.sport {
-            case .basketball, .baseball:
-                let before = previousHome.signCompared(to: previousAway)
-                let after = home.signCompared(to: away)
-                guard before != after, previousHome + previousAway > 0 else { return nil }
-            case .football:
-                guard (home - previousHome) >= 6 || (away - previousAway) >= 6 else { return nil }
-            case .soccer, .hockey:
-                break
+            var special: (kind: Kind, title: String, detail: String)?
+            if let end = new.notableEnd(after: old, scored: scored) {
+                special = (.periodEnd, end, new.standing)
+            } else if !scored, let card = new.newRedCard(since: old) {
+                let team = new.team(withID: card.teamID)?.scoreName
+                let text = "Red card" + (team.map { " for \($0)" } ?? "")
+                special = (.redCard, card.player ?? team ?? "Red card", [text, card.clock].compactMap { $0 }.joined(separator: ", "))
+            } else if !scored || !new.isKeyScore(from: old) {
+                guard new.isCloseFinish, !old.isCloseFinish else { return nil }
+                special = (.closeFinish, "Close finish", "\(new.standing), \(new.timeLeft)")
+            }
+            if let special {
+                (kind, title, detail) = special
+                game = new
+                return
             }
         }
+        guard scored else { return nil }
 
         game = new
         let bothScored = home > previousHome && away > previousAway
@@ -377,6 +487,10 @@ struct ESPNFeed: Sendable {
         return byID.values.sorted { ($0.startsAt, $0.id) < ($1.startsAt, $1.id) }
     }
 
+    func standings(in league: League) async throws -> Standings {
+        try Standings.decode(await get("standings", in: league, base: "/apis/v2/sports"), league: league)
+    }
+
     func scoringDetails(for game: SportsGame, previous: SportsGame?) async throws -> ScoringDetails {
         let data = try await get("summary", in: game.league,
                                  query: [.init(name: "event", value: game.eventID)], timeout: 3)
@@ -421,20 +535,23 @@ struct ESPNFeed: Sendable {
                 eventID: event.id, league: league, startsAt: startsAt,
                 state: status.type.state, clock: clock ?? "",
                 home: .init(team: home.team, score: home.score), away: .init(team: away.team, score: away.score),
-                scoringPlays: (competition.details ?? []).filter { $0.scoringPlay == true && $0.shootout != true }.map {
-                    .init(teamID: $0.team?.id, player: $0.athletesInvolved?.first?.displayName,
-                          clock: $0.clock?.displayValue, seconds: $0.clock?.value, kind: $0.type?.text)
-                }
+                scoringPlays: (competition.details ?? []).filter { $0.scoringPlay == true && $0.shootout != true }.map(\.play),
+                period: status.period, secondsLeft: status.clock,
+                betweenPeriods: ["STATUS_END_PERIOD", "STATUS_HALFTIME"].contains(status.type.name),
+                isFinal: status.type.state == "post" && status.type.completed == true,
+                winnerID: competition.competitors.first { $0.winner == true }?.team.id,
+                redCards: (competition.details ?? []).filter { $0.redCard == true }.map(\.play),
+                timeUnknown: competition.timeValid == false
             )
         }
     }
 
     private func get(_ resource: String, in league: League, query: [URLQueryItem] = [],
-                     timeout: TimeInterval = 12) async throws -> Data {
+                     timeout: TimeInterval = 12, base: String = "/apis/site/v2/sports") async throws -> Data {
         var components = URLComponents()
         components.scheme = "https"
         components.host = "site.api.espn.com"
-        components.path = "/apis/site/v2/sports/\(league.sport.id)/\(league.id)/\(resource)"
+        components.path = "\(base)/\(league.sport.id)/\(league.id)/\(resource)"
         components.queryItems = query.isEmpty ? nil : query
         guard let url = components.url else { throw FeedError.unavailable }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
@@ -487,9 +604,12 @@ private struct Scoreboard: Decodable {
             let state: String
             let name: String?
             let shortDetail: String?
+            let completed: Bool?
         }
 
         let displayClock: String?
+        let clock: Double?
+        let period: Int?
         let type: Kind
     }
 
@@ -497,6 +617,7 @@ private struct Scoreboard: Decodable {
         let status: Status?
         let competitors: [Competitor]
         let details: [Detail]?
+        let timeValid: Bool?
     }
 
     struct Competitor: Decodable {
@@ -504,13 +625,15 @@ private struct Scoreboard: Decodable {
         let homeAway: String
         let team: SportsTeam
         let score: Int?
+        let winner: Bool?
 
-        enum CodingKeys: CodingKey { case homeAway, team, score }
+        enum CodingKeys: CodingKey { case homeAway, team, score, winner }
 
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             homeAway = try values.decode(String.self, forKey: .homeAway)
             team = try values.decode(SportsTeam.self, forKey: .team)
+            winner = try? values.decode(Bool.self, forKey: .winner)
             score = (try? values.decode(Int.self, forKey: .score)) ??
                 (try? values.decode(String.self, forKey: .score)).flatMap(Int.init) ??
                 (try? values.decode(StructuredScore.self, forKey: .score))?.value
@@ -530,7 +653,13 @@ private struct Scoreboard: Decodable {
         let clock: Clock?
         let scoringPlay: Bool?
         let shootout: Bool?
+        let redCard: Bool?
         let athletesInvolved: [Athlete]?
+
+        var play: GamePlay {
+            GamePlay(teamID: team?.id, player: athletesInvolved?.first?.displayName,
+                     clock: clock?.displayValue, seconds: clock?.value, kind: type?.text)
+        }
     }
 
     let events: [Event]

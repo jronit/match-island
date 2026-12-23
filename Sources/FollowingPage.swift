@@ -3,7 +3,7 @@ import SwiftUI
 enum FollowingRoute: Hashable {
     case league(League)
     case team(id: FollowedTeam.ID)
-    case game(SportsGame)
+    case game(SportsGame, page: GamePage.Page = .summary)
 }
 
 /// Team lists load once per league and are shared by browsing, search, and logos.
@@ -98,8 +98,8 @@ struct FollowingPage: View {
                     if let team = directory.followedTeam(id, in: sports.preferences) {
                         TeamPage(sports: sports, team: team)
                     }
-                case .game(let game):
-                    GamePage(sports: sports, game: game)
+                case .game(let game, let page):
+                    GamePage(sports: sports, game: game, page: page)
                 }
             }
         }
@@ -240,7 +240,7 @@ private struct LeaguePage: View {
     @Binding var path: [FollowingRoute]
     @State private var page: Page = .games
 
-    private enum Page: String, CaseIterable { case games = "Games", teams = "Teams" }
+    private enum Page: String, CaseIterable { case games = "Games", standings = "Standings", teams = "Teams" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -257,9 +257,16 @@ private struct LeaguePage: View {
             .formAligned()
             .padding(.vertical, 8)
 
-            if page == .games {
+            switch page {
+            case .games:
                 FixtureList(sports: sports, groupsByDay: true) { try await sports.feed.fixtures(in: league) }
-            } else {
+            case .standings:
+                StandingsList(sports: sports, league: league) { team in
+                    path.append(.team(id: team.followID(in: league)))
+                }
+                // Team pages look their team up here.
+                .task { await directory.load([league], from: sports.feed) }
+            case .teams:
                 teams
             }
         }

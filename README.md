@@ -25,9 +25,21 @@ Click the pin in the top-right corner of the open island to keep it open when th
 
 Point at a game, meeting, agent, or command in the open island and click the × beside it to stop showing it. For a game, this unfollows just that matchup. Commands and agents keep running. **Show hidden** in the bottom row brings back anything that’s still going. An alert’s × only closes the alert.
 
-**Score Alerts** controls what expands the island. The default highlights soccer and hockey goals, football touchdowns or comparable scoring changes, and lead changes or ties in basketball and baseball. Choose **Every score change** or **Off** to adjust this. Score alerts show just the affected game and close after six seconds. Hover over the compact bar to open the full dashboard. While you're using the island, scores update without opening an alert. The latest scoring description stays on the live game’s card.
+**Score Alerts** controls what expands the island. The default picks the moments that matter in each sport:
 
-The island opens by itself for a meeting one minute before it starts, a coding agent that needs you, a finished timer, a finished agent or command, or a score alert. It shows one at a time in that order; anything that has to wait appears next if it's still current. Keep the pointer on an alert to hold it open. When you open the dashboard, Spotify stays at the top if it’s running, the most urgent item comes next, and everything else keeps its usual order. An upcoming meeting also stays above Mirror. Meeting alerts show the meeting's title, including while you share your screen.
+- **Soccer:** goals, red cards, halftime, and full time.
+- **Basketball:** the end of each quarter, including the final. In the last two minutes of the fourth quarter or overtime, also a game within five points, then each lead change or tie.
+- **Football:** touchdowns, and the same close finishes for a game within eight points, including overtime and its final score.
+- **Baseball:** lead changes and ties from the seventh inning on, and the final score.
+- **Hockey:** goals.
+
+Choose **Every score change** or **Off** to adjust this. Score alerts show just the affected game and close after six seconds. Hover over the compact bar to open the full dashboard. While you're using the island, scores update without opening an alert. The latest scoring description stays on the live game’s card.
+
+Ten minutes before a team or game you follow starts, the island shows the start time and where to watch. For soccer, it also tells you when both lineups are out, and clicking that opens them. Following a whole league doesn’t add these alerts. Turn them off with **Score Alerts → Before a game starts**. While nothing is live, the open island shows your next game in the coming week.
+
+Each league’s page in **Following** has a **Standings** tab, with your teams highlighted. Click a team to see its fixtures.
+
+The island opens by itself for a meeting one minute before it starts, a coding agent that needs you, a finished timer, a finished agent or command, a score alert, or a game about to start. It shows one at a time in that order; anything that has to wait appears next if it's still current. Keep the pointer on an alert to hold it open. When you open the dashboard, Spotify stays at the top if it’s running, the most urgent item comes next, and everything else keeps its usual order. An upcoming meeting also stays above Mirror. Meeting alerts show the meeting's title, including while you share your screen.
 
 Sports uses ESPN's public scoreboard and team directory. The initial catalog covers 12 leagues across soccer, basketball, football, baseball, and hockey. The app refreshes tracked leagues about every 15 seconds during followed live games and once a minute otherwise. Scoring alerts match ESPN’s play-by-play to the score so the cards can show who scored and how. The level of detail depends on what ESPN provides. **Replay Arsenal Goal** is still available to test the animation anytime.
 

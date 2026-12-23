@@ -7,8 +7,9 @@ enum IslandAlert: Equatable {
     case timer(TimerSession)
     case job(Job)
     case goal(ScoreMoment)
+    case pregame(PregameNotice)
 
-    enum Kind: Int, CaseIterable { case meeting, request, timer, finished, goal }
+    enum Kind: Int, CaseIterable { case meeting, request, timer, finished, goal, pregame }
 
     var kind: Kind {
         switch self {
@@ -16,6 +17,7 @@ enum IslandAlert: Equatable {
         case .timer: .timer
         case .job(let job): job.finished ? .finished : .request
         case .goal: .goal
+        case .pregame: .pregame
         }
     }
 
@@ -25,6 +27,7 @@ enum IslandAlert: Equatable {
         case .timer: "timer"
         case .job(let job): "job:\(job.id)"
         case .goal(let moment): "goal:\(moment.game.id)"
+        case .pregame(let notice): "pregame:\(notice.game.id)"
         }
     }
 
@@ -32,7 +35,7 @@ enum IslandAlert: Equatable {
         switch self {
         case .meeting: 12
         case .job(let job): job.finished ? 8 : 12
-        case .timer: 8
+        case .timer, .pregame: 8
         case .goal: 6
         }
     }
@@ -44,6 +47,7 @@ enum IslandAlert: Equatable {
         case .timer: true
         case .job(let job): !job.finished || now.timeIntervalSince(arrived) < 120
         case .goal: now.timeIntervalSince(arrived) < 30
+        case .pregame(let notice): now < notice.game.startsAt && now.timeIntervalSince(arrived) < 300
         }
     }
 
@@ -55,6 +59,7 @@ enum IslandAlert: Equatable {
         case .timer(let session): "\(session.kind.rawValue) complete"
         case .job(let job): [job.title, job.status(at: now), job.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ". ")
         case .goal(let moment): "\(moment.title). \(moment.game.matchup), \(moment.game.score)"
+        case .pregame(let notice): "\(notice.game.matchup). \(notice.title(at: now)). \(notice.detail(at: now))"
         }
     }
 }

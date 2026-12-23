@@ -7,9 +7,9 @@ struct GamePage: View {
     @State private var details: GameDetails?
     @State private var failed = false
     @State private var retry = 0
-    @State private var page: Page = .summary
+    @State private var page: Page
 
-    private enum Page: Hashable {
+    enum Page: Hashable {
         case summary, lineups, box, stats
 
         var title: String {
@@ -20,6 +20,12 @@ struct GamePage: View {
             case .stats: "Team Stats"
             }
         }
+    }
+
+    init(sports: LiveSports, game: SportsGame, page: Page = .summary) {
+        self.sports = sports
+        self.game = game
+        _page = State(initialValue: page)
     }
 
     /// Prefers the island's score, so the two never disagree.

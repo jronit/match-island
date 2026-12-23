@@ -206,6 +206,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] in self?.alert(.goal($0)) }
             .store(in: &subscriptions)
 
+        sports.upcoming.alerts
+            .sink { [weak self] in self?.alert(.pregame($0)) }
+            .store(in: &subscriptions)
+
         jobs.alerts
             .sink { [weak self] in self?.alert(.job($0)) }
             .store(in: &subscriptions)
@@ -321,8 +325,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openSettingsWindow(section: .games)
     }
 
-    private func showGame(_ game: SportsGame) {
-        presentation.gamesPath = [.game(game)]
+    private func showGame(_ game: SportsGame, page: GamePage.Page = .summary) {
+        presentation.gamesPath = [.game(game, page: page)]
         if !presentation.pinned {
             dashboardOpen = false
             closeDashboardOptions()
@@ -405,7 +409,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             shelf: shelf, clipboard: clipboard, mirror: mirror, alerts: alerts, presentation: presentation,
             openSettings: { [weak self] in self?.showSettings() },
             openSports: { [weak self] in self?.showSports() },
-            openGame: { [weak self] game in self?.showGame(game) },
+            openGame: { [weak self] game, page in self?.showGame(game, page: page) },
             setDashboardExpanded: { [weak self] expanded in self?.setDashboardExpanded(expanded) },
             setTimerSetup: { [weak self] open in
                 self?.presentation.timerSetupOpen = open
@@ -749,6 +753,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sportsHeight = 0
             let height = switch alerts.current {
             case .goal(let moment): IslandPresentation.goalHeight(for: moment.alertDetail)
+            case .pregame(let notice): IslandPresentation.goalHeight(for: notice.detail(at: .now))
             case .job(let job): IslandPresentation.jobAlertHeight(for: job.detail)
             default: IslandPresentation.activityHeight
             }
@@ -793,7 +798,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             + (jobs.shown.isEmpty ? 0 : IslandPresentation.jobsHeight(jobs.visible.count) + spacing)
             + (timerHeight == 0 ? 0 : timerHeight + spacing)
             + (presentation.utility == .shelf ? IslandPresentation.shelfHeight + spacing : 0)
-            + (games.isEmpty ? 0 : spacing)
+            + (games.isEmpty ? (sports.nextGame == nil ? 0 : IslandPresentation.nextGameHeight + spacing) : spacing)
         let sportsHeight = min(rows, max(0, available - fixedHeight))
         return (sportsHeight, fixedHeight + sportsHeight)
     }

@@ -163,3 +163,36 @@ struct TimerSetup: View {
         .frame(height: IslandPresentation.timerSetupHeight)
     }
 }
+
+/// One quiet line for the next game, shown while nothing is live.
+struct NextGameRow: View {
+    let game: SportsGame
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            TimelineView(.everyMinute) { context in
+                HStack(spacing: 8) {
+                    TeamMark(team: game.home.team, size: 18)
+                    TeamMark(team: game.away.team, size: 18)
+                    Text("\(game.home.team.scoreName) vs \(game.away.team.scoreName)")
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(game.startLabel(at: context.date))
+                        .font(IslandStyle.caption)
+                        .foregroundStyle(hovering ? IslandStyle.text : IslandStyle.muted)
+                        .fixedSize()
+                }
+                .frame(height: IslandPresentation.nextGameHeight)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Next game: \(game.matchup), \(game.startLabel(at: context.date))")
+            }
+        }
+        .buttonStyle(CardButtonStyle())
+        .onHover { hovering = $0 }
+        .accessibilityHint("Shows more about the game")
+    }
+}

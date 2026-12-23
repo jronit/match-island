@@ -14,6 +14,11 @@ final class LiveSports: ObservableObject {
     @Published private(set) var unavailableLeagues: Set<String> = []
 
     let feed = ESPNFeed()
+    /// Shown in the island when nothing is live.
+    @Published private(set) var nextGame: SportsGame?
+    private(set) lazy var upcoming = UpcomingGames(sports: self, defaults: defaults)
+    /// Each period's close finish is announced once, even if the margin moves in and out of range.
+    private var closeFinishes: Set<String> = []
     /// Sends each score change that should alert.
     let alerts = PassthroughSubject<ScoreMoment, Never>()
 
@@ -71,6 +76,12 @@ final class LiveSports: ObservableObject {
             .flatMap { try? JSONDecoder().decode(SportsPreferences.self, from: $0) } ?? .init()
         starred = defaults.stringArray(forKey: starsKey) ?? []
         updateLiveGames(at: .now)
+        upcoming.$next.assign(to: &$nextGame)
+    }
+
+    /// The scoreboard's version of a game from a schedule, if it has one.
+    func latest(_ game: SportsGame) -> SportsGame {
+        snapshots[game.league.id]?.games.first { $0.id == game.id } ?? game
     }
 
     /// Games chosen for the compact island, first choice first. Kept on this Mac until they end.
@@ -215,7 +226,14 @@ final class LiveSports: ObservableObject {
         save(updated)
     }
 
+    func setPregameAlerts(_ on: Bool) {
+        var updated = preferences
+        updated.pregameAlerts = on
+        save(updated)
+    }
+
     func refreshNow() {
+        upcoming.refresh()
         discoverClubCompetitions()
         startPolling()
     }
@@ -317,6 +335,7 @@ final class LiveSports: ObservableObject {
         } else {
             updateLiveGames(at: .now)
         }
+        upcoming.update(at: .now)
     }
 
     private func refresh(_ leagues: [League]) async {
@@ -350,8 +369,10 @@ final class LiveSports: ObservableObject {
                     ScoreMoment(from: $0, to: game, alerts: preferences.alerts == .everyScore ? .everyScore : .keyMoments)
                 }
                 let alert = old.flatMap { fresh ? ScoreMoment(from: $0, to: game, alerts: preferences.alerts) : nil }
-                if let alert { moments.append(alert) }
-                if let change {
+                if let alert, alert.kind != .closeFinish || closeFinishes.insert("\(game.id):\(game.period ?? 0)").inserted {
+                    moments.append(alert)
+                }
+                if let change, change.kind == .play {
                     latestPlays[game.id] = ScoringPlay(player: change.title, description: change.detail)
                 }
                 if game.isLive || old?.isLive == true {
@@ -367,7 +388,11 @@ final class LiveSports: ObservableObject {
         updateLiveGames(at: now)
         isRefreshing = false
         moments.forEach(record)
-        if let next = moments.min(by: { precedes($0.game, $1.game) }) { alerts.send(next) }
+        // Scores go before breaks and finals. More than two at once would be a parade.
+        let ordered = moments.sorted {
+            ($0.kind == .play) != ($1.kind == .play) ? $0.kind == .play : precedes($0.game, $1.game)
+        }
+        ordered.prefix(2).forEach(alerts.send)
     }
 
     private func updateLiveGames(at now: Date) {
@@ -443,7 +468,7 @@ final class LiveSports: ObservableObject {
                 }
                 guard let play = details?.matching else { continue }
                 self.latestPlays[id] = play
-                if self.recentMoments[id]?.moment.game.score == game.score {
+                if let moment = self.recentMoments[id]?.moment, moment.kind == .play, moment.game.score == game.score {
                     self.recentMoments[id]?.moment = ScoreMoment(game: game, play: play)
                 }
                 self.playRequests.removeValue(forKey: id)

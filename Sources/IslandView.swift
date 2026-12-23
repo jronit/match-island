@@ -117,6 +117,7 @@ final class IslandPresentation: ObservableObject {
     static let mirrorHeight: CGFloat = 270
     static let gameHeight: CGFloat = 42
     static let playHeight: CGFloat = 22
+    static let nextGameHeight: CGFloat = 22
     static let gameSpacing: CGFloat = 17
     static let alertPlaySize: CGFloat = 12
     static let jobDetailSize: CGFloat = 11
@@ -187,7 +188,7 @@ struct IslandView: View {
     @ObservedObject var presentation: IslandPresentation
     let openSettings: () -> Void
     let openSports: () -> Void
-    let openGame: (SportsGame) -> Void
+    let openGame: (SportsGame, GamePage.Page) -> Void
     let setDashboardExpanded: (Bool) -> Void
     let setTimerSetup: (Bool) -> Void
     let setUtility: (IslandPresentation.Utility?) -> Void
@@ -210,7 +211,7 @@ struct IslandView: View {
             && jobs.shown.isEmpty
     }
 
-    private enum DashboardSection { case music, shelf, meeting, jobs, timer, games, mirror }
+    private enum DashboardSection { case music, shelf, meeting, jobs, timer, games, nextGame, mirror }
 
     /// Spotify first, then the item that was urgent on opening, then the usual order.
     private var sections: [DashboardSection] {
@@ -232,6 +233,7 @@ struct IslandView: View {
             let section = sections.remove(at: index)
             sections.insert(section, at: sections.first == .music ? 1 : 0)
         }
+        if sports.expandedGames.isEmpty, sports.nextGame != nil { sections.append(.nextGame) }
         // Opens right above its icon, so it appears under the pointer and nothing above it moves.
         if presentation.utility == .shelf { sections.append(.shelf) }
         return sections
@@ -557,6 +559,8 @@ struct IslandView: View {
             }
         case .jobs: jobList
         case .games: scoreStack
+        case .nextGame:
+            if let game = sports.nextGame { NextGameRow(game: game) { openGame(game, .summary) } }
         case .mirror: MirrorPane(mirror: mirror, close: { setUtility(nil) })
         }
     }
@@ -648,7 +652,7 @@ struct IslandView: View {
         .frame(height: IslandPresentation.gameHeight(hasPlay: play != nil, catchUpCount: recent?.count), alignment: .top)
         .contentShape(Rectangle())
 
-        return Button { if !game.isReplay { openGame(game) } } label: { card }
+        return Button { if !game.isReplay { openGame(game, .summary) } } label: { card }
             .buttonStyle(CardButtonStyle())
             .accessibilityLabel("\(game.matchup), \(game.score)")
             .accessibilityHint("Shows the box score and more")
@@ -733,17 +737,32 @@ struct IslandView: View {
         case .timer(let session): timerRow(session)
         case .job(let job): jobRow(job, detailLines: 2)
         case .goal(let moment):
-            Button { if !moment.game.isReplay { openGame(moment.game) } } label: {
+            Button { if !moment.game.isReplay { openGame(moment.game, .summary) } } label: {
                 scoreAlert(moment).contentShape(Rectangle())
             }
             .buttonStyle(CardButtonStyle())
             .accessibilityHint("Shows the box score and more")
+        case .pregame(let notice):
+            Button { openGame(notice.game, notice.kind == .lineups ? .lineups : .summary) } label: {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    matchAlert(notice.game, center: notice.game.startsAt.formatted(date: .omitted, time: .shortened),
+                               caption: notice.game.league.name, title: notice.title(at: context.date),
+                               detail: notice.detail(at: context.date))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(CardButtonStyle())
+            .accessibilityHint(notice.kind == .lineups ? "Shows the lineups" : "Shows more about the game")
         }
     }
 
     private func scoreAlert(_ moment: ScoreMoment) -> some View {
-        let game = moment.game
-        return VStack(spacing: 0) {
+        matchAlert(moment.game, center: moment.game.score, caption: moment.game.isReplay ? "Replay" : moment.game.league.name,
+                   title: moment.title, detail: moment.alertDetail)
+    }
+
+    private func matchAlert(_ game: SportsGame, center: String, caption: String, title: String, detail: String) -> some View {
+        VStack(spacing: 0) {
             HStack(spacing: 8) {
                 HStack(spacing: 7) {
                     TeamMark(team: game.home.team, size: 30)
@@ -751,12 +770,13 @@ struct IslandView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(spacing: 0) {
-                    Text(game.score)
-                        .font(.system(size: 26, weight: .semibold))
+                    Text(center)
+                        // A start time is longer than a score.
+                        .font(.system(size: game.state == "pre" ? 21 : 26, weight: .semibold))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                         .fixedSize()
-                    Text(game.isReplay ? "Replay" : game.league.name)
+                    Text(caption)
                         .font(IslandStyle.caption)
                         .foregroundStyle(IslandStyle.muted)
                         .fixedSize()
@@ -769,12 +789,12 @@ struct IslandView: View {
             }
             .frame(height: 52)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(game.matchup), \(game.score)")
+            .accessibilityLabel("\(game.matchup), \(center)")
             VStack(spacing: 2) {
-                Text(moment.title)
+                Text(title)
                     .font(.system(size: 15, weight: .semibold))
                     .lineLimit(1)
-                Text(moment.alertDetail)
+                Text(detail)
                     .font(.system(size: IslandPresentation.alertPlaySize))
                     .foregroundStyle(IslandStyle.muted)
                     .lineLimit(2)
@@ -784,7 +804,7 @@ struct IslandView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: IslandPresentation.goalHeight(for: moment.alertDetail), alignment: .top)
+        .frame(height: IslandPresentation.goalHeight(for: detail), alignment: .top)
     }
 
     private func alertName(_ team: SportsTeam) -> some View {

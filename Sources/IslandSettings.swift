@@ -167,7 +167,18 @@ private struct ScoreAlertsPage: View {
                 }
                 .pickerStyle(.menu)
             } footer: {
-                Text("Key moments include goals, touchdowns, and lead changes or ties in basketball and baseball.")
+                Text("Goals, touchdowns, red cards, close finishes, and big breaks like halftime, depending on the sport.")
+                    .multilineTextAlignment(.leading)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Section {
+                Toggle("Before a game starts", isOn: Binding(
+                    get: { sports.preferences.pregameAlerts }, set: sports.setPregameAlerts
+                ))
+            } footer: {
+                Text("Ten minutes before, for teams and games you follow. Soccer also tells you when lineups are out.")
+                    .multilineTextAlignment(.leading)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

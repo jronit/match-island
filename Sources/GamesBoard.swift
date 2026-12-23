@@ -50,7 +50,7 @@ struct GamesBoard: View {
             }
             .navigationTitle("Games")
             .navigationDestination(for: FollowingRoute.self) { route in
-                if case .game(let game) = route { GamePage(sports: sports, game: game) }
+                if case .game(let game, let page) = route { GamePage(sports: sports, game: game, page: page) }
             }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
