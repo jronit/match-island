@@ -391,10 +391,6 @@ struct ScoreMoment: Equatable {
     }
 }
 
-private extension Int {
-    func signCompared(to other: Int) -> Int { (self - other).signum() }
-}
-
 struct ESPNFeed: Sendable {
     enum FeedError: Error { case unavailable }
 

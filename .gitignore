@@ -1,2 +1,4 @@
 /.build/
 /dist/
+# Saved ESPN responses for the sports checks. They are ESPN's, and large.
+/Tests/Fixtures/

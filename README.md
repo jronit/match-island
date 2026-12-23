@@ -45,6 +45,14 @@ Sports uses ESPN's public scoreboard and team directory. The initial catalog cov
 
 To use Spotify, play a track in the desktop app and allow the macOS Automation prompt. The compact island shows the album cover, small bars that move while music plays, and a play/pause button. The bars, progress, and the soft light behind the open player take their color from the cover. Hover for the full playback controls. Click the artwork or track name to open Spotify. If you initially deny access, enable Spotify for Match Island in System Settings → Privacy & Security → Automation and choose **Retry Spotify Access** from the Match Island menu.
 
+## Run the tests
+
+```bash
+Tests/run.sh
+```
+
+This builds the app, runs every check, and saves pictures of the island's states to `.build/tests/pictures`. Add names such as `IslandTests` to run only those. Tests use made-up events, a throwaway place for settings, and an invisible copy of the island, though they do use the real mouse and clock, so a suite that fails gets a second try on its own. The sports checks need saved ESPN responses in `Tests/Fixtures`. Those aren't in the repository, and without them the rest still runs.
+
 ## Meetings
 
 Click the calendar in the open island, or go to **Settings → Meetings**, and choose **Connect Calendar**. It reads the calendars on your Mac. For Google or Outlook, choose **Add Account…** on that page, sign in, and turn on Calendars for the account. Its calendars then appear in the list, where you can turn each one on or off.

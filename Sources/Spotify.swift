@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 struct Track: Equatable {
@@ -21,16 +22,23 @@ struct Track: Equatable {
               duration: duration, position: position, playing: playing, sampledAt: .now)
     }
 
+    /// The same details at another sample's position, to see whether anything else changed.
+    func samplingLike(_ other: Track) -> Track {
+        Track(id: id, title: title, artist: artist, artworkURL: artworkURL,
+              duration: duration, position: other.position, playing: playing, sampledAt: other.sampledAt)
+    }
+
     static let preview = Track(
         id: "preview", title: "Midnight City", artist: "M83", artworkURL: nil,
         duration: 243, position: 68, playing: true, sampledAt: .now
     )
 }
 
+/// The code Spotify's scripting dictionary gives each command.
 enum PlaybackCommand: String {
-    case previous = "previous track"
-    case toggle = "playpause"
-    case next = "next track"
+    case previous = "Prev"
+    case toggle = "PlPs"
+    case next = "Next"
 }
 
 @MainActor
@@ -43,10 +51,21 @@ final class Spotify: ObservableObject {
 
     private static let bundleID = "com.spotify.client"
     private var polling: Timer?
+    private var observers: Set<AnyCancellable> = []
+    private var refreshing = false
+    private var refreshAgain = false
     private var artworkTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
     private var seekDeadline: TimeInterval?
-    private var snapshotScript: NSAppleScript?
+
+    /// The player is on screen, so a seek made in Spotify should show soon.
+    var isWatched = false {
+        didSet {
+            guard isWatched != oldValue, !observers.isEmpty else { return }
+            if isWatched { refresh() }
+            schedulePolling()
+        }
+    }
 
     func start(preview: Bool) {
         self.preview = preview
@@ -54,11 +73,31 @@ final class Spotify: ObservableObject {
             update(.preview)
             return
         }
-
+        // Spotify announces playing, pausing, and new tracks, so polling only has to catch what it doesn't.
+        DistributedNotificationCenter.default().publisher(for: .init("com.spotify.client.PlaybackStateChanged"))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refresh() }
+            .store(in: &observers)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.publisher(for: NSWorkspace.didLaunchApplicationNotification)
+            .merge(with: workspace.publisher(for: NSWorkspace.didTerminateApplicationNotification))
+            .filter { ($0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == Self.bundleID }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refresh() }
+            .store(in: &observers)
         refresh()
-        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+        schedulePolling()
+    }
+
+    private func schedulePolling() {
+        guard !preview, !observers.isEmpty else { return }
+        let interval: TimeInterval = isWatched && track?.playing == true ? 2 : 5
+        guard polling?.timeInterval != interval else { return }
+        polling?.invalidate()
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
+        timer.tolerance = interval / 10
         RunLoop.main.add(timer, forMode: .common)
         polling = timer
     }
@@ -74,47 +113,27 @@ final class Spotify: ObservableObject {
     }
 
     func send(_ command: PlaybackCommand) {
-        guard !preview, isRunning, !permissionDenied else { return }
+        guard !preview, let pid, !permissionDenied else { return }
         if command != .toggle { seekDeadline = nil }
-        let script = NSAppleScript(source: """
-            with timeout of 2 seconds
-                tell application id "\(Self.bundleID)" to \(command.rawValue)
-            end timeout
-            """)
-        _ = execute(script)
-        refreshAfterCommand()
+        Task {
+            if case .denied = await SpotifyLink.send(command, pid: pid) { permissionDenied = true }
+            refreshAfterCommand()
+        }
     }
 
     func seek(to seconds: TimeInterval, trackID: String) {
         guard seconds.isFinite, let track, track.id == trackID, track.duration > 0 else { return }
         let position = min(max(seconds, 0), track.duration)
-        guard preview || (isRunning && !permissionDenied) else { return }
+        guard preview || (pid != nil && !permissionDenied) else { return }
 
         // Hand off the drag position immediately. Spotify may briefly report the
         // previous position even after accepting the seek command.
         if !preview { seekDeadline = ProcessInfo.processInfo.systemUptime + 1 }
         update(track.atPosition(position))
-        if !preview {
-            // Spotify can advance between our most recent poll and the mouse release.
-            let escapedID = trackID.replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "\"", with: "\\\"")
-            let script = NSAppleScript(source: """
-                with timeout of 2 seconds
-                    tell application id "\(Self.bundleID)"
-                        if player state is stopped then return false
-                        considering case
-                            if id of current track is not "\(escapedID)" then return false
-                        end considering
-                        set player position to \(position)
-                        return true
-                    end tell
-                end timeout
-                """)
-            let changed = execute(script)?.booleanValue == true
-            if !changed {
-                seekDeadline = nil
-                if self.track?.id == track.id { update(track) }
-            }
+        guard !preview, let pid else { return }
+        Task {
+            // Spotify can advance between our most recent look and the mouse release.
+            if await !SpotifyLink.seek(to: position, trackID: trackID, pid: pid) { seekDeadline = nil }
             refreshAfterCommand()
         }
     }
@@ -127,75 +146,56 @@ final class Spotify: ObservableObject {
         }
     }
 
-    private var isRunning: Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).isEmpty
+    private var pid: pid_t? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).first?.processIdentifier
     }
 
     private func refresh() {
         guard !preview else { return }
-        guard isRunning else {
+        guard let pid else {
             update(nil)
             return
         }
         guard !permissionDenied else { return }
-        if snapshotScript == nil {
-            snapshotScript = NSAppleScript(source: """
-                with timeout of 2 seconds
-                    tell application id "\(Self.bundleID)"
-                        set playback to player state as text
-                        if playback is "stopped" then return {playback}
-                        set song to current track
-                        set artworkLink to ""
-                        try
-                            set artworkLink to artwork url of song
-                        end try
-                        return {playback, name of song, artist of song, artworkLink, duration of song, player position, id of song}
-                    end tell
-                end timeout
-                """)
-        }
-
-        guard let result = execute(snapshotScript) else {
-            if permissionDenied { update(nil) }
+        // A change during a slow reply gets its own look afterward.
+        guard !refreshing else {
+            refreshAgain = true
             return
         }
-        guard let state = result.atIndex(1)?.stringValue,
-              let title = result.atIndex(2)?.stringValue, !title.isEmpty,
-              let rawDuration = result.atIndex(5)?.doubleValue,
-              let position = result.atIndex(6)?.doubleValue,
-              let id = result.atIndex(7)?.stringValue else {
-            update(nil)
-            return
-        }
-
-        // Spotify releases have returned duration in milliseconds despite the scripting definition.
-        let duration = rawDuration > 10_000 ? rawDuration / 1_000 : rawDuration
-        let artworkURL = result.atIndex(4)?.stringValue.flatMap(URL.init(string:))
-        let snapshot = Track(
-            id: id,
-            title: title, artist: result.atIndex(3)?.stringValue ?? "",
-            artworkURL: artworkURL, duration: duration, position: position,
-            playing: state == "playing", sampledAt: .now
-        )
-        if let seekDeadline, ProcessInfo.processInfo.systemUptime < seekDeadline,
-           let track, track.id == snapshot.id, abs(snapshot.position - track.elapsed) > 0.5 {
-            update(snapshot.atPosition(track.elapsed))
-        } else {
-            seekDeadline = nil
-            update(snapshot)
+        refreshing = true
+        Task {
+            let reply = await SpotifyLink.current(pid: pid, known: track)
+            refreshing = false
+            // Spotify may have quit while this was on its way.
+            if self.pid == nil { update(nil) } else { receive(reply) }
+            if refreshAgain {
+                refreshAgain = false
+                refresh()
+            }
         }
     }
 
-    private func execute(_ script: NSAppleScript?) -> NSAppleEventDescriptor? {
-        var error: NSDictionary?
-        let result = script?.executeAndReturnError(&error)
-        if let error {
-            if (error[NSAppleScript.errorNumber] as? Int) == -1743 {
-                permissionDenied = true
+    private func receive(_ reply: SpotifyLink.Reply) {
+        switch reply {
+        case .denied:
+            permissionDenied = true
+            update(nil)
+        case .failed:
+            break
+        case .nothingPlaying:
+            update(nil)
+        case .track(let snapshot):
+            if let seekDeadline, ProcessInfo.processInfo.systemUptime < seekDeadline,
+               let track, track.id == snapshot.id, abs(snapshot.position - track.elapsed) > 0.5 {
+                update(snapshot.atPosition(track.elapsed))
+                return
             }
-            return nil
+            seekDeadline = nil
+            // Still where it was expected to be, so there's nothing to redraw.
+            if let track, track.sampledAt <= snapshot.sampledAt, abs(track.elapsed - snapshot.elapsed) < 0.3,
+               track == snapshot.samplingLike(track) { return }
+            update(snapshot)
         }
-        return result
     }
 
     private func update(_ newTrack: Track?) {
@@ -203,6 +203,7 @@ final class Spotify: ObservableObject {
         guard track != newTrack else { return }
         let previousArtwork = track?.artworkURL
         track = newTrack
+        schedulePolling()
         guard previousArtwork != newTrack?.artworkURL else { return }
         artworkTask?.cancel()
         guard let url = newTrack?.artworkURL, url.scheme == "https" else {

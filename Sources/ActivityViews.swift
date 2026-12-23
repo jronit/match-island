@@ -96,6 +96,8 @@ struct TimerRow: View {
 }
 
 struct TimerSetup: View {
+    let isTyping: Bool
+    let setTyping: (Bool) -> Void
     let start: (TimerSession.Kind, Int) -> Void
     @State private var minutes = 20
 
@@ -108,12 +110,12 @@ struct TimerSetup: View {
                         .accessibilityLabel("Start \(preset)-minute timer")
                 }
                 Spacer(minLength: 0)
-                Stepper(value: $minutes, in: 1...120) {
-                    Text("\(minutes)m").monospacedDigit()
-                        .accessibilityLabel("Custom timer minutes")
+                HStack(spacing: 2) {
+                    MinutesField(minutes: $minutes, isTyping: isTyping, setTyping: setTyping) { startCustom() }
+                    Stepper("Custom timer minutes", value: $minutes, in: MinutesField.range).labelsHidden()
                 }
                 .fixedSize()
-                Button("Start") { start(.timer, minutes) }
+                Button("Start", action: startCustom)
                     .accessibilityLabel("Start custom timer")
             }
             HStack(spacing: 6) {
@@ -128,6 +130,71 @@ struct TimerSetup: View {
         .font(.system(size: 12, weight: .medium))
         .buttonStyle(UtilityButtonStyle())
         .frame(height: IslandPresentation.timerSetupHeight)
+    }
+
+    private func startCustom() {
+        setTyping(false)
+        start(.timer, minutes)
+    }
+}
+
+/// The custom time. Click it to type one, then press Return to start or Escape to keep the old one.
+private struct MinutesField: View {
+    static let range = 1...999
+
+    @Binding var minutes: Int
+    let isTyping: Bool
+    let setTyping: (Bool) -> Void
+    let submit: () -> Void
+    @State private var text = ""
+    @State private var before = 0
+    @State private var hovering = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if isTyping {
+                TextField("Minutes", text: $text, prompt: Text("\(before)").foregroundStyle(IslandStyle.muted))
+                    .textFieldStyle(.plain)
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    .focused($focused)
+                    .frame(width: 24)
+                    .onSubmit(submit)
+                    .onExitCommand {
+                        minutes = before
+                        setTyping(false)
+                    }
+                    .onChange(of: text) { _, new in
+                        let digits = String(new.filter(\.isASCII).filter(\.isNumber).prefix(3))
+                        if digits != new { text = digits }
+                        // Start always matches what's shown. An empty field goes back to the old time.
+                        minutes = Int(digits).flatMap { Self.range.contains($0) ? $0 : nil } ?? before
+                    }
+            } else {
+                Text("\(minutes)").frame(minWidth: 24, alignment: .trailing)
+            }
+            Text("m")
+        }
+        .monospacedDigit()
+        .padding(.horizontal, 6)
+        .frame(height: 24)
+        .background(IslandStyle.text.opacity(isTyping ? 0.2 : (hovering ? 0.13 : 0)), in: RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture {
+            guard !isTyping else { return }
+            before = minutes
+            // Starts empty, so typing replaces the time instead of adding to it.
+            text = ""
+            setTyping(true)
+            DispatchQueue.main.async { focused = true }
+        }
+        .help("Click to type a time")
+        .accessibilityElement(children: isTyping ? .contain : .ignore)
+        .accessibilityLabel("\(minutes) minutes")
+        .accessibilityHint("Click to type a time")
+        .accessibilityAddTraits(isTyping ? [] : .isButton)
     }
 }
 

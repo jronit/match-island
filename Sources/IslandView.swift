@@ -83,6 +83,8 @@ final class IslandPresentation: ObservableObject {
     @Published var openEvent: String?
     /// Keeps the dashboard open after the pointer leaves.
     @Published var pinned = false
+    /// A time is being typed, so the island holds still and has the keyboard.
+    @Published var isTyping = false
     /// The list of closed things is open beneath the controls.
     @Published var hiddenOpen = false
     /// The Shelf was opened by hovering, so it closes when the pointer moves off it.
@@ -218,6 +220,7 @@ struct IslandView: View {
     let openGame: (SportsGame, GamePage.Page) -> Void
     let setDashboardExpanded: (Bool) -> Void
     let setTimerSetup: (Bool) -> Void
+    let setTyping: (Bool) -> Void
     let setUtility: (IslandPresentation.Utility?) -> Void
     let peekShelf: () -> Void
     let showDay: (AgendaDay) -> Void
@@ -613,7 +616,7 @@ struct IslandView: View {
                          showDay: showDay, toggle: toggleEvent)
         case .timer:
             if presentation.timerSetupOpen {
-                TimerSetup { kind, minutes in
+                TimerSetup(isTyping: presentation.isTyping, setTyping: setTyping) { kind, minutes in
                     timers.start(kind, minutes: minutes)
                     setTimerSetup(false)
                 }

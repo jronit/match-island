@@ -4,8 +4,16 @@ import ServiceManagement
 import SwiftUI
 
 final class IslandPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
+    /// Only while typing a time, so the island never takes the keyboard otherwise.
+    var isTyping = false
+    var keyboardLost: (() -> Void)?
+    override var canBecomeKey: Bool { isTyping }
     override var canBecomeMain: Bool { false }
+
+    override func resignKey() {
+        super.resignKey()
+        keyboardLost?()
+    }
     var mousePressed: (() -> Void)?
 
     override func sendEvent(_ event: NSEvent) {
@@ -101,6 +109,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var subscriptions: Set<AnyCancellable> = []
     private var pointerTimer: Timer?
     private var pointerChangedAt: TimeInterval = 0
+    private var lastPointer = CGPoint.zero
+    private var pointerMovedAt: TimeInterval = 0
+    private var takeKeyboard: (IslandPanel) -> Void = { $0.makeKey() }
     private var pointerWantsDashboard = false
     private var dashboardOpen = false
     private var dashboardOpenedByAccessibility = false
@@ -455,8 +466,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             setDashboardExpanded: { [weak self] expanded in self?.setDashboardExpanded(expanded) },
             setTimerSetup: { [weak self] open in
                 self?.presentation.timerSetupOpen = open
+                if !open { self?.setTyping(false) }
                 self?.syncPanel()
             },
+            setTyping: { [weak self] in self?.setTyping($0) },
             setUtility: { [weak self] tool in self?.animateContents { $0.setUtility(tool) } },
             peekShelf: { [weak self] in
                 guard let self, self.presentation.layout.mode == .dashboard, self.presentation.utility == nil else { return }
@@ -526,11 +539,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         host.registerForDraggedTypes(IslandShelf.pasteboardTypes)
         host.sizingOptions = []
         panel.contentView = host
+        panel.keyboardLost = { [weak self] in self?.setTyping(false) }
         self.panel = panel
 
         // Reading the pointer location works across apps without an event tap or Input Monitoring.
-        let timer = Timer(timeInterval: 0.03, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updatePointer() }
+        let timer = Timer(timeInterval: 0.03, repeats: true) { [weak self] timer in
+            nonisolated(unsafe) let timer = timer
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.updatePointer()
+                if let pause = self.pointerPause { timer.fireDate = Date(timeIntervalSinceNow: pause) }
+            }
         }
         RunLoop.main.add(timer, forMode: .common)
         pointerTimer = timer
@@ -547,6 +566,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presentation.powerOptionsOpen = false
         presentation.hiddenOpen = false
         presentation.timerSetupOpen = false
+        setTyping(false)
         presentation.catchUpGameID = nil
         presentation.utility = nil
         presentation.openEvent = nil
@@ -593,6 +613,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             presentation.shelfPeeking = false
             setUtility(.shelf)
             syncPanel()
+        }
+    }
+
+    /// A pointer at rest needs fewer looks. It's back to full speed before a moving one can reach the island.
+    private var pointerPause: TimeInterval? {
+        guard panel?.isVisible == true else { return 0.5 }
+        let pointer = pointerLocation(), now = ProcessInfo.processInfo.systemUptime
+        if pointer != lastPointer || NSEvent.pressedMouseButtons != 0 {
+            lastPointer = pointer
+            pointerMovedAt = now
+        }
+        return now - pointerMovedAt > 1 ? 0.1 : nil
+    }
+
+    /// Takes the keyboard for the timer's minutes, and gives it back.
+    private func setTyping(_ typing: Bool) {
+        guard let panel, presentation.isTyping != typing else { return }
+        presentation.isTyping = typing
+        panel.isTyping = typing
+        if typing {
+            takeKeyboard(panel)
+        } else if panel.isKeyWindow {
+            // Reordering is what hands the keyboard back to the app that had it.
+            panel.orderOut(nil)
+            panel.orderFrontRegardless()
         }
     }
 
@@ -651,7 +696,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         closeShelfPeek(pointer: pointer, now: now)
         // Allows time to come down to the dashboard from beside it.
         let dwell = wantsDashboard ? 0.1 : (approachingDashboard ? 0.5 : 0.23)
-        if presentation.pinned, !wantsDashboard { return }
+        if presentation.pinned || presentation.isTyping, !wantsDashboard { return }
         guard wantsDashboard != dashboardOpen, now - pointerChangedAt >= dwell else { return }
         dashboardOpen = wantsDashboard
         if !wantsDashboard { closeDashboardOptions() }
@@ -735,6 +780,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let mode: IslandPresentation.Mode = showsDashboard ? .dashboard : (alerts.current == nil ? .compact : .alert)
 
         glances.barIsFree = mode == .compact
+        spotify.isWatched = mode == .dashboard
         guard let layout = panelLayout(for: mode) else { return }
         let visible = panel.isVisible
         let previousLayout = presentation.layout

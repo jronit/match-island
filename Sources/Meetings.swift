@@ -243,6 +243,7 @@ final class MeetingCalendar: ObservableObject {
     private var preview = false
     private var alerted: Set<String> = []
     private var syncedAt = -TimeInterval.infinity
+    private var readAt = Date.now
     private var alertTask: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard) {
@@ -267,7 +268,7 @@ final class MeetingCalendar: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refresh() }
         let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            MainActor.assumeIsolated { self?.tick() }
         }
         timer.tolerance = 1
         RunLoop.main.add(timer, forMode: .common)
@@ -401,7 +402,19 @@ final class MeetingCalendar: ObservableObject {
         store.refreshSourcesIfNecessary()
     }
 
+    /// Time moves meetings along, but the events themselves only need reading again now and then:
+    /// the store says when they change.
+    private func tick() {
+        let unchanged = authorization == EKEventStore.authorizationStatus(for: .event)
+            && Calendar.current.isDateInToday(readAt) && readAt.timeIntervalSinceNow > -300
+        guard preview || unchanged else { return refresh() }
+        update()
+        sync(after: 60)
+    }
+
     func refresh() {
+        if !Calendar.current.isDateInToday(readAt) { alerted = [] }
+        readAt = .now
         if !preview {
             let status = EKEventStore.authorizationStatus(for: .event)
             if authorization != status { authorization = status }
