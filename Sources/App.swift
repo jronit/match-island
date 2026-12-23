@@ -531,12 +531,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let layout = presentation.layout
-        let pointer = pointerLocation()
+        var pointer = pointerLocation()
+        // At the very top of the screen, the pointer sits exactly on the island's border, which counts as outside.
+        if abs(pointer.y - layout.frame.maxY) <= 1 { pointer.y = layout.frame.maxY - 1 }
         let dashboard = layout.mode == .dashboard
-        let triggerArea = layout.mode == .compact ? layout.frame : layout.barFrame
         let overMusic = !dashboard && spotify.track != nil &&
-            layout.musicControlsFrame.insetBy(dx: -5, dy: 0).contains(pointer)
-        let overTimer = layout.mode == .compact && timers.session?.finished == false && layout.timerControlFrame.contains(pointer)
+            // Above and below the buttons, the bar opens as it does anywhere else.
+            layout.musicControlsFrame.insetBy(dx: -5, dy: 4).contains(pointer)
+        let overTimer = layout.mode == .compact && timers.session?.finished == false && layout.timerControlFrame.insetBy(dx: 0, dy: 4).contains(pointer)
 
         // Use the visible layout, not the temporary window bounds used during animation.
         // Give the open island a little slack so incidental edge crossings don't close it.
@@ -544,7 +546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The compact island can be wider than the dashboard. Its area still counts while the dashboard
         // is open; otherwise closing would put it back under the pointer and open it again.
         let besideDashboard = dashboard && !insideDashboard && !presentation.pinned
-            && panelLayout(for: .compact)?.frame.contains(pointer) == true
+            && panelLayout(for: .compact).map { opensDashboard(pointer, from: $0) } == true
         if besideDashboard { approachingDashboard = true } else if insideDashboard || !dashboard { approachingDashboard = false }
         shelfShortcuts.active = !insideDashboard || presentation.utility != .shelf ? []
             : (openShelf.selection.isEmpty ? [.paste] : [.paste, .copy])
@@ -556,11 +558,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let resting = layout.mode == .alert && pointerAtAlert != nil
         let wantsDashboard = dashboard
             ? insideDashboard || besideDashboard || previousDashboardFrame != nil
-            : triggerArea.contains(pointer) && !overMusic && !overTimer && !resting
+            : opensDashboard(pointer, from: layout) && !overMusic && !overTimer && !resting
                 // The bar can grow beneath a resting pointer while a level shows.
                 && glances.showing == nil
                 && !closedUnderPointer && !(layout.mode == .alert && layout.alertCloseFrame.contains(pointer))
-        if closedUnderPointer, layout.mode != .compact || !layout.frame.contains(pointer) { closedUnderPointer = false }
+        if closedUnderPointer, layout.mode != .compact || !opensDashboard(pointer, from: layout) { closedUnderPointer = false }
         let now = ProcessInfo.processInfo.systemUptime
         if now - urgencyCheckedAt > 0.5 {
             urgencyCheckedAt = now
@@ -577,12 +579,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               presentation.utility != .mirror else { return }
         closeShelfPeek(pointer: pointer, now: now)
         // Allows time to come down to the dashboard from beside it.
-        let dwell = wantsDashboard ? 0.15 : (approachingDashboard ? 0.5 : 0.23)
+        let dwell = wantsDashboard ? 0.1 : (approachingDashboard ? 0.5 : 0.23)
         if presentation.pinned, !wantsDashboard { return }
         guard wantsDashboard != dashboardOpen, now - pointerChangedAt >= dwell else { return }
         dashboardOpen = wantsDashboard
         if !wantsDashboard { closeDashboardOptions() }
         syncPanel()
+    }
+
+    /// The bar and a little space around it, so a quick move toward the camera doesn't need exact aim.
+    private func opensDashboard(_ pointer: CGPoint, from layout: IslandPresentation.Layout) -> Bool {
+        let bar = layout.mode == .compact ? layout.frame : layout.barFrame
+        if bar.contains(pointer) { return true }
+        // An alert's own content is right below its bar.
+        let below: CGFloat = layout.mode == .compact ? 8 : 0
+        let area = CGRect(x: bar.minX - 12, y: bar.minY - below, width: bar.width + 24, height: bar.height + below)
+        guard area.contains(pointer) else { return false }
+        // The app's menu bar icon can be right beside the bar.
+        guard let button = statusItem?.button, let window = button.window, window.isVisible else { return true }
+        return !window.convertToScreen(button.convert(button.bounds, to: nil)).contains(pointer)
     }
 
     /// The Shelf is always just above the bottom row.
