@@ -1,121 +1,404 @@
-# Match Island
+<p align="center">
+  <img src="docs/images/icon.png" width="84" alt="">
+</p>
 
-A native macOS 14+ app that shows Spotify playback and followed live sports at the camera notch.
+<h1 align="center">Match Island</h1>
 
-## Run locally
+<p align="center">
+  <strong>Live scores, music and your next meeting, right at the MacBook notch.</strong><br>
+  Hover to open the dashboard. Move away to get your screen back.
+</p>
+
+<p align="center">
+  <a href="docs/match-island.mp4?raw=true"><img src="docs/images/preview.gif" width="760" alt="Watch Match Island expand from a tied score to Manchester United’s winning goal and the full dashboard"></a>
+</p>
+
+<p align="center">
+  <strong><a href="docs/match-island.mp4?raw=true">▶ Watch the full demo · 1:12</a></strong>
+  &nbsp; · &nbsp; <a href="docs/match-island.mp4">MP4 · 1080p · 27 MB</a>
+  &nbsp; · &nbsp; <a href="#quick-start">Run on macOS 14+</a>
+</p>
+
+<p align="center">
+  <a href="#the-island">The island</a> ·
+  <a href="#live-sports">Live sports</a> ·
+  <a href="#spotify">Spotify</a> ·
+  <a href="#calendar-and-meetings">Calendar</a> ·
+  <a href="#shelf-and-clipboard">Shelf</a> ·
+  <a href="#timers-and-focus">Timers</a> ·
+  <a href="#mac-controls">Mac controls</a> ·
+  <a href="#mirror">Mirror</a> ·
+  <a href="#agents-and-commands">Agents &amp; CLI</a> ·
+  <a href="#development">Development</a>
+</p>
+
+## Quick start
+
+Match Island is a native SwiftUI app for macOS 14 or later. With Xcode or the Xcode Command Line Tools installed, run these commands from the repository root.
 
 ```sh
 ./build.sh
 open "dist/Build.noindex/Match Island.app"
 ```
 
-The build lives at `dist/Build.noindex/Match Island.app` inside this project. Open the build, or the copy installed in Applications, to bring up **Match Island Settings**. You can also open Settings from the Match Island icon in the macOS menu bar, or hover over the island and click its gear.
+Open **Following** to pick a team, play a song in the Spotify desktop app, or choose **Meetings → Connect Calendar**. Each works independently. To see a goal without waiting for a live game, open **Score Alerts** and use the replay button.
 
-Enable **Launch at Login** under **General** to start Match Island without a Settings window when you sign in. Use the island’s power button to **Hide Island** or **Quit Match Island**. While hidden, **Show Island** in the menu bar brings it back. The visibility preference is saved. **General** in Settings also has a visibility switch, a Quit button, and a shortcut to reveal the app in Finder.
+<details>
+<summary><strong>Start at login, hide the island or quit</strong></summary>
 
-**Settings → Following** lists your live games, teams, and leagues, followed by everything you can browse. Search finds any team, league, or sport. Follow a league to get every live game from it, or follow a whole sport. Open a league to browse its games or switch to its **Teams** list. Following a team adds its games across ESPN-covered competitions, and clicking the team name shows its upcoming fixtures. Choose **Follow** on a single game to track just that matchup. **Settings → Games** shows live scores, upcoming fixtures, and finals by date, grouped by league. **Unfollow** on a game skips that matchup while keeping your team, league, and sport follows. Preferences are saved on this Mac. The island prioritizes individually followed games, then followed teams. Hover to see all followed live games together below Spotify. Long game lists scroll within the island.
+The gear on the island opens **General**. Turn on **Launch at Login** to start quietly. The power button lets you **Hide** or **Quit**. If you hide the island, choose **Show Island** from the Match Island menu bar icon.
 
-Click a game in the open island, a score alert, or any game in **Settings** to open its page. It shows the score by period, who scored, and team stats, updating about every 20 seconds while the game is on. Soccer adds goals, cards, and both lineups in formation. The other sports add a box score for each player. Before a game, it shows each team’s last five results, the venue, and where to watch. Sections appear once ESPN has the details; lineups usually arrive shortly before kickoff.
+<p align="center">
+  <a href="docs/images/general.png"><img src="docs/images/general.png" width="590" alt="General settings for showing the island, launching at login, clipboard history, media keys and battery indicators"></a>
+</p>
 
-The small island shows Spotify on the left of the camera and your main game on the right, with room for one more thing, such as a timer or Claude, beside the game. When you follow several live games, point at one in the open island and click the ☆ to its left to choose it. The first star takes the main spot. A second star sits beside Spotify. When Spotify is closed, a second game shows on the left even without a star. Stars clear when the game ends.
+</details>
 
-Click a timer in the small island to pause it. While it’s paused, click it again to resume, or click the × beside it to end it.
+## The island
 
-Click the pin in the top-right corner of the open island to keep it open when the pointer leaves. Click it again to let it close.
+The compact bar puts playback controls to the left of the camera and a live score to the right. A countdown or a running job can share the space. Hover near the top center of the screen to see the full dashboard.
 
-Point at a game, meeting, agent, or command in the open island and click the × beside it to stop showing it. For a game, this unfollows just that matchup. Commands and agents keep running. **Show hidden** in the bottom row brings back anything that’s still going. An alert’s × only closes the alert.
+<p align="center">
+  <a href="docs/images/dashboard.jpg"><img src="docs/images/dashboard.jpg" width="554" alt="Expanded dashboard with Spotify, a Zoom meeting, Liverpool versus Manchester United and Thunder versus Pistons"></a>
+</p>
 
-**Score Alerts** controls what expands the island. The default picks the moments that matter in each sport:
+**Pin** the dashboard to keep it open when the pointer leaves. Hover over a row and click **×** to hide it. Open **Show hidden** and choose **Restore** to bring it back.
 
-- **Soccer:** goals, red cards, halftime, and full time.
-- **Basketball:** the end of each quarter, including the final. In the last two minutes of the fourth quarter or overtime, also a game within five points, then each lead change or tie.
-- **Football:** touchdowns, and the same close finishes for a game within eight points, including overtime and its final score.
-- **Baseball:** lead changes and ties from the seventh inning on, and the final score.
-- **Hockey:** goals.
+<p align="center">
+  <a href="docs/images/organize.jpg"><img src="docs/images/organize.jpg" width="850" alt="A pinned dashboard with close buttons, then the hidden list with a Restore button for a running job"></a>
+</p>
 
-Choose **Every score change** or **Off** to adjust this. Score alerts show just the affected game and close after six seconds. Hover over the compact bar to open the full dashboard. While you're using the island, scores update without opening an alert. The latest scoring description stays on the live game’s card.
+Hiding a game skips that matchup only. Hiding a command leaves it running. Closing an alert dismisses just that alert.
 
-Ten minutes before a team or game you follow starts, the island shows the start time and where to watch. For soccer, it also tells you when both lineups are out, and clicking that opens them. Following a whole league doesn’t add these alerts. Turn them off with **Score Alerts → Before a game starts**. While nothing is live, the open island shows your next game in the coming week.
+<details>
+<summary><strong>What happens when several alerts arrive together?</strong></summary>
 
-Each league’s page in **Following** has a **Standings** tab, with your teams highlighted. Click a team to see its fixtures.
+The island shows one alert at a time. In order of priority, it shows a meeting starting, an agent waiting for you, a meeting ending, a finished timer, a completed job, a score change, then a pregame reminder. A queued alert appears only if it still matters.
 
-The island opens by itself for a meeting one minute before it starts and again at the start, a coding agent that needs you, a finished timer, a finished agent or command, a score alert, or a game about to start. It shows one at a time in that order; anything that has to wait appears next if it's still current. Keep the pointer on an alert to hold it open. When you open the dashboard, Spotify stays at the top if it’s running, the most urgent item comes next, and everything else keeps its usual order. An upcoming meeting also stays above Mirror. Meeting alerts show the meeting's title, including while you share your screen.
+Hover over an alert to hold it open. In the dashboard, Spotify stays at the top and the most urgent activity moves up beneath it.
 
-Sports uses ESPN's public scoreboard and team directory. The initial catalog covers 12 leagues across soccer, basketball, football, baseball, and hockey. The app refreshes tracked leagues about every 15 seconds during followed live games and once a minute otherwise. Scoring alerts match ESPN’s play-by-play to the score so the cards can show who scored and how. The level of detail depends on what ESPN provides. **Replay Arsenal Goal** is still available to test the animation anytime.
+</details>
 
-To use Spotify, play a track in the desktop app and allow the macOS Automation prompt. The compact island shows the album cover, small bars that move while music plays, and a play/pause button. The bars, progress, and the soft light behind the open player take their color from the cover. Hover for the full playback controls. Click the artwork or track name to open Spotify. If you initially deny access, enable Spotify for Match Island in System Settings → Privacy & Security → Automation and choose **Retry Spotify Access** from the Match Island menu.
+## Live sports
 
-## Run the tests
+### Find a game and follow it
 
-```bash
+Click the **Sports** button beside the gear. In **Games**, pick a date and use the league menu to narrow the schedule. Click **Follow** for one matchup, or open **Following** to search for a team, league or entire sport.
+
+<p align="center">
+  <a href="docs/images/games.png"><img src="docs/images/games.png" width="49%" alt="Games grouped by league, with a date strip, live scores and Follow buttons"></a>
+  <a href="docs/images/following.png"><img src="docs/images/following.png" width="49%" alt="Following with search, followed leagues and soccer competitions"></a>
+</p>
+
+Match Island covers the Premier League, La Liga, Bundesliga, Serie A, Ligue 1, Champions League, MLS, NBA, WNBA, NFL, MLB and NHL. Following a club also picks up its games across supported competitions.
+
+### Choose the score beside the camera
+
+When several games are live, hover over a game and click its **☆**. The first star gets the main spot. A second can sit beside Spotify. A third replaces the oldest star. Stars clear when the game ends.
+
+<p align="center">
+  <a href="docs/images/favorites.jpg"><img src="docs/images/favorites.jpg" width="520" alt="A star beside Thunder versus Pistons selects that game for the compact bar"></a>
+</p>
+
+<p align="center">
+  <a href="docs/images/compact.jpg"><img src="docs/images/compact.jpg" width="850" alt="The compact bar switches from Liverpool and Manchester United to Oklahoma City and Detroit"></a>
+</p>
+
+### From a goal to the match report
+
+Click a score alert or a game row to open the match. Here, Harry Maguire’s 84th-minute header puts Manchester United ahead at Anfield.
+
+<p align="center">
+  <a href="docs/images/goal.jpg"><img src="docs/images/goal.jpg" width="510" alt="Liverpool 1–2 Manchester United, Harry Maguire’s 84th-minute header assisted by Bruno Fernandes"></a>
+</p>
+
+**Summary** shows how the game unfolded, including assists and cards. **Team Stats** compares possession, shots, saves and more.
+
+<p align="center">
+  <a href="docs/images/match.png"><img src="docs/images/match.png" width="49%" alt="Liverpool versus Manchester United match timeline with all three goals and two bookings"></a>
+  <a href="docs/images/team-stats.png"><img src="docs/images/team-stats.png" width="49%" alt="Possession, shots, corners and saves compared side by side"></a>
+</p>
+
+### See who played
+
+In soccer, open **Lineups** to see both teams in formation, with substitutions and the bench below. For basketball, football, baseball and hockey, **Box Score** breaks down each player’s performance. Click either screenshot to see the full table or formation.
+
+<p align="center">
+  <a href="docs/images/lineups.png"><img src="docs/images/lineups.png" width="49%" alt="Liverpool’s 4-2-3-1 facing Manchester United’s 3-4-2-1 with goals and substitutions marked"></a>
+  <a href="docs/images/box-score.png"><img src="docs/images/box-score.png" width="49%" alt="Thunder and Pistons starters and bench players with minutes, points, rebounds and assists"></a>
+</p>
+
+### From the game to the season
+
+An NBA **Summary** shows the score by quarter and the leaders in points, rebounds and assists. To see where a team ranks, open its league under **Following** and choose **Standings**. Your teams are highlighted. Click a team to see its fixtures.
+
+<p align="center">
+  <a href="docs/images/leaders.png"><img src="docs/images/leaders.png" width="49%" alt="Thunder and Pistons quarter scores and game leaders"></a>
+  <a href="docs/images/standings.png"><img src="docs/images/standings.png" width="49%" alt="NBA Eastern Conference standings with wins, losses, percentage, games back and streaks"></a>
+</p>
+
+The app uses ESPN’s public scoreboards, team directory and game data. It checks tracked leagues about every 15 seconds during live games and about once a minute otherwise. Details appear as ESPN supplies them. The demo combines saved games from different dates with sample activities.
+
+### Before kickoff and during the game
+
+Follow a team or an individual game to get a reminder ten minutes before it starts, including where to watch when available. Soccer gets a separate alert when both lineups are ready. Click it to go straight to the formations.
+
+<p align="center">
+  <a href="docs/images/pregame.jpg"><img src="docs/images/pregame.jpg" width="510" alt="Thunder versus Pistons starts in ten minutes on ESPN and ABC"></a>
+</p>
+
+League-wide follows skip pregame reminders. With no live games, the dashboard shows your next game within the coming week. Open a pregame page to check recent form, venue and broadcast details.
+
+<details>
+<summary><strong>Which plays trigger a score alert?</strong></summary>
+
+In **Settings → Score Alerts**, choose **Goals and key score changes** (default), **Every score change** or **Off**. The **Before a game starts** switch works separately.
+
+| Sport | Default alerts |
+| --- | --- |
+| Soccer | Goals, red cards, halftime and full time |
+| Basketball | Quarter ends, the final and close finishes within five points |
+| Football | Touchdowns and close finishes within eight points |
+| Baseball | Ties and lead changes from the seventh inning onward, plus the final |
+| Hockey | Goals |
+
+Close finishes cover the last two minutes of the fourth quarter or overtime, including ties and lead changes. Score alerts last six seconds. When the dashboard is already open, the score updates in place and the latest play stays on the card.
+
+</details>
+
+## Spotify
+
+Play a track in **Spotify for Mac** and allow the Automation prompt. Click play or pause beside the camera. Hover to skip tracks or drag the progress bar to seek. Click the cover or track name to bring Spotify forward.
+
+<p align="center">
+  <a href="docs/images/player.jpg"><img src="docs/images/player.jpg" width="850" alt="Two tracks showing how the album cover changes the player glow and progress bar from pink to teal"></a>
+</p>
+
+The compact playback bars, progress line and glow take their color from the artwork. If the player stays empty after you declined access, allow Spotify under **System Settings → Privacy & Security → Automation → Match Island**, then choose **Retry Spotify Access** in the menu bar.
+
+## Calendar and meetings
+
+### See today and tomorrow
+
+Click the calendar icon to expand the next event into your schedule. The strip shows the whole day and marks the current time. The list shows what’s left, including gaps of at least 30 minutes. Switch to **Tomorrow** to plan ahead.
+
+<p align="center">
+  <a href="docs/images/agenda.jpg"><img src="docs/images/agenda.jpg" width="850" alt="Today with a time marker and an open 90-minute gap, alongside tomorrow’s schedule"></a>
+</p>
+
+### Open an event without leaving the island
+
+Click an event to unfold its guest list, replies, notes and links. Open the agenda document, copy the call link or get directions to an address. Click the event again to fold it away.
+
+<p align="center">
+  <a href="docs/images/event.jpg"><img src="docs/images/event.jpg" width="530" alt="Design review expanded in place with guest replies, agenda, Figma and document links, and Join Zoom"></a>
+</p>
+
+### Join the call and see what comes next
+
+By default, the countdown starts five minutes before the meeting. The island opens one minute before and again at the start if you haven’t joined. Overlapping meetings get separate rows.
+
+<p align="center">
+  <a href="docs/images/meeting-alert.jpg"><img src="docs/images/meeting-alert.jpg" width="49%" alt="Design review starting in 55 seconds with a Join Zoom button"></a>
+  <a href="docs/images/ending.jpg"><img src="docs/images/ending.jpg" width="49%" alt="Five minutes left in Design review with Roadmap coming up next"></a>
+</p>
+
+Use **Join** in the island to start tracking the time remaining. Joining elsewhere won’t mark the meeting as joined. A call link stays available for up to 15 minutes after the start. For meetings lasting at least 15 minutes, a five-minute warning shows what’s next.
+
+The island checks the event URL, location and notes for call links. It recognizes Zoom, Google Meet, Teams, Webex, FaceTime, Slack huddles, Discord, GoTo, RingCentral, Whereby, Chime and Jitsi. Supported Zoom and Teams links open in their installed apps. Other web links can appear as **Open Link**.
+
+<details>
+<summary><strong>Connect Google, Outlook or iCloud and choose your calendars</strong></summary>
+
+Open **Settings → Meetings → Connect Calendar** and grant calendar access. If an account is missing, choose **Add Account…**, sign in on your Mac and enable Calendars for that account.
+
+<p align="center">
+  <a href="docs/images/meetings.png"><img src="docs/images/meetings.png" width="590" alt="Meeting settings with countdown options, calendar app choice and individual calendar switches"></a>
+</p>
+
+- **Start Countdown** offers 2, 5, 10, 15 or 30 minutes.
+- **Count Down to Every Event** includes solo appointments without guests or a call link. They already appear in the schedule. All-day, canceled and declined events stay out.
+- **Open Events In** lets you open Google Calendar in your browser on the event’s day. iCloud and Exchange events still open in Calendar.
+- Choose individual calendars under each account. macOS controls when online changes sync. Use your calendar app to respond to invitations.
+
+Meeting titles can appear while you share your screen. Hide the island from the power menu before sharing if needed.
+
+</details>
+
+## Shelf and clipboard
+
+### Move files between apps
+
+Drag files, links or text onto the island. Hover over the tray for a peek, or click to keep the Shelf open. Select items, then drag down to take them out together. Double-click to open an item or right-click to reveal it in Finder.
+
+<p align="center">
+  <a href="docs/images/shelf.jpg"><img src="docs/images/shelf.jpg" width="850" alt="Four items on the Shelf, then two selected images with Shrink, Convert, Zip and Copy actions"></a>
+</p>
+
+Use **⌘-click** to add or remove items, **Shift-click** for a range, or drag sideways across the row. With nothing selected, each tool acts on all compatible items. The results appear on the Shelf ready to drag out. Originals stay unchanged.
+
+| Tool | Result |
+| --- | --- |
+| **Shrink** | A compressed image that fits within 2048 × 2048 pixels |
+| **Convert** | A full-size JPEG, PNG or HEIC copy without photo metadata such as location |
+| **Zip** | One archive containing the chosen files and folders |
+
+### Get back something you copied
+
+**Clipboard** shows the last ten copies, newest first. Select one and click **Keep** to save it on the Shelf. With the pointer over the open Shelf, **⌘V** adds clipboard contents and **⌘C** copies the selection.
+
+<p align="center">
+  <a href="docs/images/clipboard.jpg"><img src="docs/images/clipboard.jpg" width="850" alt="Clipboard history with text, a link, a command and an image, then a selected copy with Keep available"></a>
+</p>
+
+Clipboard history is on by default. It clears when you quit and skips remote copies and items marked private. Apps don’t always mark sensitive text, so turn off **General → Clipboard History** if you don’t want copies collected.
+
+The Shelf survives a restart, including saved text. Generated files live in `~/Library/Caches/Match Island`. Once removed from the Shelf, they’re eligible for cleanup on the first launch after two days.
+
+## Timers and focus
+
+Click the timer icon for a timer of **5, 10 or 15 minutes** or a focus session of **25 or 50 minutes**. For a custom timer, click the minutes, type a value from 1 to 999 and press **Return**. **Escape** restores the previous value.
+
+<p align="center">
+  <a href="docs/images/timer.jpg"><img src="docs/images/timer.jpg" width="510" alt="Timer and focus presets with a custom minutes field and Start button"></a>
+</p>
+
+Click the countdown beside the camera to pause. Click again to resume, or use **×** while paused to end it.
+
+<p align="center">
+  <a href="docs/images/timer-controls.jpg"><img src="docs/images/timer-controls.jpg" width="850" alt="A running five-minute timer and the paused state with resume and end controls"></a>
+</p>
+
+When time runs out, choose **+5 min** or **Dismiss**.
+
+<p align="center">
+  <a href="docs/images/timer-done.jpg"><img src="docs/images/timer-done.jpg" width="480" alt="Timer complete alert with five more minutes and dismiss actions"></a>
+</p>
+
+## Mac controls
+
+### Volume and brightness
+
+Choose **General → Volume and Brightness → Allow Access…** and enable Match Island in Accessibility. Volume, mute and brightness now appear beside the camera. Hold **⇧ Shift + ⌥ Option** for smaller steps.
+
+<p align="center">
+  <a href="docs/images/levels.jpg"><img src="docs/images/levels.jpg" width="850" alt="Compact volume and display brightness indicators beside music controls"></a>
+</p>
+
+Headphone volume changes appear here too. When the island is hidden or a device can’t be adjusted, macOS handles the keys as usual.
+
+### Headphones and batteries
+
+Connect wireless headphones to see their charge, when available. The Mac gets a low-battery alert at 20% and 10%.
+
+<p align="center">
+  <a href="docs/images/headphones.jpg"><img src="docs/images/headphones.jpg" width="490" alt="AirPods Pro connection indicator showing 82 percent charge"></a>
+</p>
+
+Open the dashboard for up to four battery rings, lowest first. Earbuds get separate rings when they differ by at least ten percentage points. The case appears when macOS reports it. The Mac, mouse, keyboard and trackpad appear at 20% or below.
+
+<p align="center">
+  <a href="docs/images/batteries.jpg"><img src="docs/images/batteries.jpg" width="520" alt="Separate left and right AirPods battery rings, case charge and a red 18 percent Mac battery"></a>
+</p>
+
+Hover for a device name. Click **×** to hide the rings until devices reconnect or recharge, or turn off **General → Headphones and Battery**.
+
+## Mirror
+
+Click the round mirror beside the Shelf to check your camera before a call. Allow Camera access the first time. The upcoming meeting stays above the preview so you can join from the same place. Close Mirror with **×** to stop the camera.
+
+<p align="center">
+  <a href="docs/images/mirror.jpg"><img src="docs/images/mirror.jpg" width="450" alt="Mirror’s camera permission screen with an upcoming Zoom meeting above it"></a>
+</p>
+
+## Agents and commands
+
+### Know when a coding agent needs you
+
+Connect **Claude Code** or **Codex** to see active tasks, elapsed time, questions and completion summaries. A permission request opens the island while you’re working in another app. Click the card to return to the agent and respond there.
+
+<p align="center">
+  <a href="docs/images/agent.jpg"><img src="docs/images/agent.jpg" width="505" alt="Codex asking for permission to install project dependencies"></a>
+</p>
+
+The dashboard shows up to four jobs. In Apple Terminal, Automation access lets Match Island select the right tab. Agent and command alerts stay quiet while their app is in front.
+
+<p align="center">
+  <a href="docs/images/jobs.jpg"><img src="docs/images/jobs.jpg" width="540" alt="An active Claude task, a Codex request and a completed build together in the dashboard"></a>
+</p>
+
+### Send an alert from Terminal
+
+The app bundles an `island` command. After building, run this from the repository root. Make sure `~/.local/bin` is on your `PATH` and Match Island is open.
+
+```sh
+mkdir -p "$HOME/.local/bin"
+ln -s "$PWD/dist/Build.noindex/Match Island.app/Contents/MacOS/island" "$HOME/.local/bin/island"
+```
+
+```sh
+island "Deploy finished"
+island run ./build.sh
+island run --title "Tests" npm test
+island progress 40 "Uploading"
+island progress 100 "Uploading"
+```
+
+<p align="center">
+  <a href="docs/images/progress.jpg"><img src="docs/images/progress.jpg" width="49%" alt="A command reporting 40 percent upload progress"></a>
+  <a href="docs/images/build.jpg"><img src="docs/images/build.jpg" width="49%" alt="A release build finished in two minutes and ten seconds"></a>
+</p>
+
+`island run` passes through the command’s exit code. Reuse the same progress name to update one job. Sending 100 finishes it. Messages travel over a local socket and aren’t saved.
+
+<details>
+<summary><strong>Install the Claude Code or Codex hooks</strong></summary>
+
+Run the command for your agent. It prints the configuration to merge into the existing file.
+
+| Command | Configuration file |
+| --- | --- |
+| `island hooks claude` | `~/.claude/settings.json` |
+| `island hooks codex` | `~/.codex/hooks.json` |
+
+Keep any existing hooks when merging. Codex asks you to trust new hooks. Both integrations look for `~/.local/bin/island` and do nothing if it’s missing or Match Island is closed.
+
+Claude Code can take a few seconds to clear **Needs you** after approval. Finished jobs clear after you see them in the dashboard or return to their app.
+
+</details>
+
+## Development
+
+<details>
+<summary><strong>Preview the island with sample data</strong></summary>
+
+Quit the running app first. This starts the island with sample playback and a meeting.
+
+```sh
+open "dist/Build.noindex/Match Island.app" --args --preview-spotify --preview-meeting
+```
+
+</details>
+
+<details>
+<summary><strong>Run tests and render screenshots</strong></summary>
+
+```sh
 Tests/run.sh
+Tests/run.sh IslandTests Renders
 ```
 
-This builds the app, runs every check, and saves pictures of the island's states to `.build/tests/pictures`. Add names such as `IslandTests` to run only those. Tests use made-up events, a throwaway place for settings, and an invisible copy of the island, though they do use the real mouse and clock, so a suite that fails gets a second try on its own. The sports checks need saved ESPN responses in `Tests/Fixtures`. Those aren't in the repository, and without them the rest still runs.
+The first command runs all available suites. The second runs only the island checks and screenshot renderer. Look in `.build/tests/pictures` for island states and `.build/tests/games` for sports windows.
 
-## Meetings
+The harness uses isolated preferences, sample events and offscreen windows. Timing and hover checks use the real clock and pointer, so a failing suite gets one retry. `GameTests` requires saved ESPN responses in `Tests/Fixtures`. The runner skips that suite when the fixtures are absent from a fresh clone.
 
-Click the calendar in the open island, or go to **Settings → Meetings**, and choose **Connect Calendar**. It reads the calendars on your Mac. For Google or Outlook, choose **Add Account…** on that page, sign in, and turn on Calendars for the account. Its calendars then appear in the list, where you can turn each one on or off.
+</details>
 
-The **Join** button finds the meeting link wherever it’s written in the event and names the service: Zoom, Google Meet, Teams, Webex, FaceTime, Slack, Discord, GoTo, RingCentral, Whereby, Chime, or Jitsi. Any other link in the event’s URL or location gets **Open Link**.
+<details>
+<summary><strong>Local signing and macOS compatibility</strong></summary>
 
-The calendar has one place in the open island, right below Spotify unless something more urgent goes first. It shows your next event today, or a meeting that’s about to start. Click the calendar button to expand it into the day, and again to close it. The strip across the top shows the whole day as blocks, with a marker for now, and the list below shows what’s left, including free time of 30 minutes or more. Switch to **Tomorrow** to look ahead, or click **Open Calendar** for the Calendar app. To use Google Calendar in your browser instead, change **Open Events In** in **Settings → Meetings**; events from iCloud or Exchange still open in the Calendar app.
+[build.sh](build.sh) signs the local app with an identifier-based requirement so permissions can survive rebuilds. Another local program could claim that identifier. Use certificate-based signing before distributing the app.
 
-Changes made in the Calendar app appear right away. For events added online, the island asks your Mac to check its accounts every minute and whenever you open the island, but macOS decides when to fetch them.
+Brightness control uses the private DisplayServices framework. If a macOS update removes the required functions, the keys fall back to macOS.
 
-Click any event to unfold its details right below it, and again to fold them: who’s invited and their replies, the notes without the dial-in instructions, and buttons for linked documents. From there you can copy the join link, get directions to an address, or choose **Open in Calendar**. macOS doesn’t let apps answer invitations, so do that in Calendar. Five minutes before a meeting, a countdown appears beside the camera. The island opens one minute before, and again at the start if you haven’t joined. Meetings that overlap each get their own row. Once you join, the small bar shows how much time is left, and the island opens five minutes before the end to say what’s next. A meeting without a link counts as joined when it starts. If you don’t join one that has a link, it stays for up to 15 minutes. The island only knows you’ve joined if you use its **Join** button.
-
-**Join** looks for the meeting’s link in the event’s URL, location, and notes, including links rewritten by Outlook and other mail filters. Zoom and Teams links open in their apps when installed, and everything else opens in your browser. **Open Link** means the event only has some other web link.
-
-In **Settings → Meetings**, choose which calendars count and when the countdown starts. Events with no link or guests, such as appointments, appear in today’s schedule but only count down if you turn on **Count Down to Every Event**. All-day, canceled, and declined events are left out.
-
-## Volume, brightness, headphones, and battery
-
-The volume, mute, and brightness keys show a small level beside the camera instead of the macOS pop-up. It takes the place of the score for a moment, or sits in the top row while the island is open. Click **Allow Access…** beside **Settings → General → Volume and Brightness** and turn on Match Island under Accessibility. The app uses that access only to handle these keys; it never sees typing. Hold Shift and Option for smaller steps.
-
-The keys work the usual macOS way while the island is hidden, and for speakers or displays the app can’t adjust. Brightness relies on a private macOS framework, so an update could break it. If that framework is missing, those keys go back to macOS. `build.sh` signs the app so macOS recognizes it by its identifier, which keeps permissions after a rebuild. Another program on your Mac could claim that identifier and get the same access, so sign with a real certificate before sharing the app.
-
-Volume changes made on headphones, or anywhere else on the Mac, show the same way.
-
-When wireless headphones connect, the bar shows them beside the camera for a few seconds, with their battery if macOS reports it. For earbuds, that’s the lower of the two. It does the same for this Mac’s battery at 20% and 10%. These wait until any alert or the open island closes.
-
-The open island keeps every battery on one line of small rings: headphones while they’re connected, their case when macOS reports it, and this Mac or a Bluetooth mouse, keyboard, or trackpad from 20% down. Left and right earbuds share a ring unless they’re at least 10% apart. Rings are white, and red at 20% or below. With more than four, the lowest four show. Rest the pointer on one for its name, or click the × at the end of the line to hide them until they reconnect or charge. Turn all of this off with **Headphones and Battery** in **General**.
-
-## Shelf
-
-Rest the pointer on the tray icon to peek at the Shelf. It closes when you move off it, unless you click something in it. Click the icon to keep the Shelf open, and again to close it. Drag files, links, or text to the island to keep them there, then drag them out wherever you need them. Click to select, Command-click to add or remove one, and Shift-click for a range. Drag sideways to select across, or drag down to take files out. Dragging a selected file takes the whole selection.
-
-Double-click an item to open it. Right-click for **Open**, **Show in Finder**, **Copy**, and **Remove from Shelf**.
-
-Use **Paste** to add text, links, files, or images from the clipboard. While the Shelf is open and the pointer is on the island, ⌘V pastes and ⌘C copies the selection. Hover over an item for a button that copies it, or the whole selection if it’s selected. Text drags out and copies as text.
-
-**Clipboard**, beside **Shelf**, shows your last 10 copies from any app, newest first. **Keep** puts one on the Shelf. It skips copies that apps mark as private, such as passwords, and copies made on another device. Copies are forgotten when you quit. Turn it off with **Clipboard History** in **General** settings.
-
-**Shrink**, **Convert**, and **Zip** work on the selection, or on everything that applies when nothing is selected. Each adds new files to the Shelf, selected and ready to drag out, and never changes the originals.
-
-- **Shrink** fits an image within 2048 pixels and compresses it. Images without transparency become JPEG, except HEIC, which stays HEIC.
-- **Convert** makes a full-size JPEG, PNG, or HEIC copy. New images don't keep details such as the photo's location.
-- **Zip** puts files and folders into one archive.
-
-The Shelf is saved on this Mac and comes back when you reopen the app, including pasted text. New files, such as pasted images, are kept in `~/Library/Caches/Match Island`. Once they’re off the Shelf, they’re removed at the first launch after two days.
-
-## Coding agents and commands
-
-The app includes a small `island` command. Link it somewhere on your `PATH`:
-
-```sh
-ln -sf "$PWD/dist/Build.noindex/Match Island.app/Contents/MacOS/island" ~/.local/bin/island
-```
-
-```sh
-island "Deploy finished"            # show a message
-island run ./build.sh               # show it while it runs, then alert with the result
-island run --title "Tests" npm test # the same, with a name; the exit code is passed on
-island progress 40 "Uploading"      # show progress; 100 finishes it
-```
-
-`island hooks claude` prints the hooks to merge into `~/.claude/settings.json`, and `island hooks codex` prints those for `~/.codex/hooks.json` (Codex asks you to trust new hooks). They expect `island` at `~/.local/bin/island` and do nothing if it's missing or the app is closed. The island then shows each session while it works, opens when one asks for permission or has a question, and shows a one-line summary when it finishes. Clicking it brings its app forward and, in Terminal, selects the right tab after you allow Automation access.
-
-Agents and `island run` don't open the island while their app is in front. Finished items clear after you've seen them in the dashboard, or a few seconds after you return to their app. The dashboard shows up to four jobs. Claude Code doesn't report when you approve a command, so “Needs you” can stay for a couple of seconds after you do. Messages travel over a private socket on this Mac and aren't saved.
-
-To see sample playback with the replay, quit Match Island and open it with `open "dist/Build.noindex/Match Island.app" --args --preview-spotify`.
+</details>
