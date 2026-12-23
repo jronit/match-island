@@ -153,6 +153,11 @@ final class AlertCenter: ObservableObject {
         if open, current != nil { finish() } else { advance() }
     }
 
+    /// Closes the open alert. The next one waiting, if any, follows.
+    func dismiss() {
+        if current != nil { finish() }
+    }
+
     func reset() {
         waiting = []
         finish()

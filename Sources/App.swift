@@ -6,6 +6,12 @@ import SwiftUI
 final class IslandPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+    var mousePressed: (() -> Void)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown || event.type == .rightMouseDown { mousePressed?() }
+        super.sendEvent(event)
+    }
 
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         frameRect
@@ -14,22 +20,22 @@ final class IslandPanel: NSPanel {
 
 final class IslandHost: NSHostingView<IslandView> {
     var shelfDragChanged: ((Bool) -> Void)?
-    var receiveShelfURLs: (([URL]) -> Void)?
-    private var draggedURLs: [URL] = []
+    var receiveShelfContent: ((IslandShelf.Content) -> Void)?
+    private var dragged: IslandShelf.Content?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         // The Shelf's own items are already here.
         if sender.draggingSource is ShelfTracker.TrackingView { return [] }
-        draggedURLs = IslandShelf.urls(from: sender.draggingPasteboard)
+        dragged = IslandShelf.content(of: sender.draggingPasteboard)
         let operation = draggingUpdated(sender)
         if !operation.isEmpty { shelfDragChanged?(true) }
         return operation
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard !draggedURLs.isEmpty else { return [] }
+        guard dragged != nil else { return [] }
         if sender.draggingSourceOperationMask.contains(.copy) { return .copy }
         if sender.draggingSourceOperationMask.contains(.link) { return .link }
         return []
@@ -45,13 +51,13 @@ final class IslandHost: NSHostingView<IslandView> {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let accepted = !draggingUpdated(sender).isEmpty
-        if accepted { receiveShelfURLs?(draggedURLs) }
+        if accepted, let dragged { receiveShelfContent?(dragged) }
         finishShelfDrag()
         return accepted
     }
 
     private func finishShelfDrag() {
-        draggedURLs = []
+        dragged = nil
         shelfDragChanged?(false)
     }
 }
@@ -64,6 +70,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let timers = IslandTimers()
     private let jobs = IslandJobs()
     private let shelf = IslandShelf()
+    private let clipboard = ClipboardHistory()
+    /// The list showing in the Shelf.
+    private var openShelf: IslandShelf { clipboard.enabled && presentation.showsClipboard ? clipboard.shelf : shelf }
+    private lazy var shelfShortcuts = ShelfShortcuts { [weak self] shortcut in
+        guard let self else { return }
+        switch shortcut {
+        case .paste:
+            self.presentation.showsClipboard = false
+            self.presentation.shelfPeeking = false
+            self.shelf.paste()
+        case .copy: self.openShelf.copy(self.openShelf.selectedItems)
+        }
+    }
     private let mirror = IslandMirror()
     private let alerts = AlertCenter()
     private let presentation = IslandPresentation()
@@ -79,10 +98,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pointerWantsDashboard = false
     private var dashboardOpen = false
     private var dashboardOpenedByAccessibility = false
+    private var pointerLocation: () -> CGPoint = { NSEvent.mouseLocation }
+    /// The pointer opened the dashboard from beside it and hasn't reached it yet.
+    private var approachingDashboard = false
+    private var leftShelfAt: TimeInterval?
     private var previousDashboardFrame: CGRect?
     private var resizeTask: Task<Void, Never>?
     private var shownAlertID: String?
     private var pointerAtAlert: CGPoint?
+    /// The pointer was on the bar when an alert was dismissed there. That shouldn't open the dashboard.
+    private var dismissedAlert = false
     private var jobsWereShown = false
     private var urgencyCheckedAt: TimeInterval = 0
 
@@ -127,17 +152,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] _ in self?.syncPanel() }
             .store(in: &subscriptions)
 
-        jobs.$jobs
+        jobs.objectWillChange
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] jobs in
-                self?.alerts.refresh(jobs)
-                self?.syncPanel()
+            .sink { [weak self] in
+                guard let self else { return }
+                self.alerts.refresh(self.jobs.shown)
+                self.syncPanel()
             }
             .store(in: &subscriptions)
 
         connectAlerts()
         jobs.listen()
-        Task.detached(priority: .background) { ShelfTools.removeOldResults() }
+        shelf.restore()
+        clipboard.start()
+        let kept = shelf.items
+        Task.detached(priority: .background) { ShelfTools.removeOldResults(except: kept) }
 
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.publisher(for: NSWorkspace.willSleepNotification)
@@ -164,6 +193,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         mirror.close()
+        shelf.save()
+        clipboard.stop()
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
@@ -224,9 +255,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var mostUrgent: UrgentItem? {
         if let meeting = calendar.meeting, !calendar.joined.contains(meeting.key) { return .meeting }
-        if let job = jobs.jobs.first(where: { $0.state == .needsYou }) { return .job(job.id) }
+        if let job = jobs.shown.first(where: { $0.state == .needsYou }) { return .job(job.id) }
         if let session = timers.session, session.isUrgent(at: .now) { return .timer }
-        if let job = jobs.jobs.last(where: { $0.isUrgent(at: .now) }) { return .job(job.id) }
+        if let job = jobs.shown.last(where: { $0.isUrgent(at: .now) }) { return .job(job.id) }
         return sports.recentMoments.max { $0.value.at < $1.value.at }.map { .game($0.key) }
     }
 
@@ -302,7 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.toolbarStyle = .unified
             window.appearance = NSAppearance(named: .darkAqua)
             let host = NSHostingView(rootView: IslandSettings(
-                sports: sports, calendar: calendar, presentation: presentation,
+                sports: sports, calendar: calendar, clipboard: clipboard, presentation: presentation,
                 setVisibility: { [weak self] visible in self?.setVisibility(visible) },
                 quit: { NSApp.terminate(nil) }
             ))
@@ -348,7 +379,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let host = IslandHost(rootView: IslandView(
             spotify: spotify, sports: sports, calendar: calendar, timers: timers, jobs: jobs,
-            shelf: shelf, mirror: mirror, alerts: alerts, presentation: presentation,
+            shelf: shelf, clipboard: clipboard, mirror: mirror, alerts: alerts, presentation: presentation,
             openSettings: { [weak self] in self?.showSettings() },
             openSports: { [weak self] in self?.showSports() },
             setDashboardExpanded: { [weak self] expanded in self?.setDashboardExpanded(expanded) },
@@ -357,6 +388,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.syncPanel()
             },
             setUtility: { [weak self] tool in self?.setUtility(tool) },
+            peekShelf: { [weak self] in
+                guard let self, self.presentation.layout.mode == .dashboard, self.presentation.utility == nil else { return }
+                self.presentation.shelfPeeking = true
+                self.setUtility(.shelf)
+            },
             setCatchUpGame: { [weak self] id in
                 guard let self, self.presentation.layout.mode == .dashboard,
                       self.presentation.catchUpGameID != id else { return }
@@ -367,11 +403,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.presentation.powerOptionsOpen.toggle()
                 self?.syncPanel()
             },
+            dismissAlert: { [weak self] in
+                guard let self else { return }
+                self.alerts.dismiss()
+                self.syncPanel()
+                self.dismissedAlert = self.presentation.layout.mode == .compact
+            },
             hideIsland: { [weak self] in self?.setVisibility(false) },
             quit: { NSApp.terminate(nil) }
         ))
         host.shelfDragChanged = { [weak self] active in self?.updateShelfDrag(active) }
-        host.receiveShelfURLs = { [weak self] urls in self?.shelf.add(urls) }
+        host.receiveShelfContent = { [weak self] content in self?.shelf.add(content) }
+        // Using the Shelf keeps it open.
+        panel.mousePressed = { [weak self] in
+            guard let self, self.isOverShelf(self.pointerLocation()) else { return }
+            self.presentation.shelfPeeking = false
+        }
         host.registerForDraggedTypes(IslandShelf.pasteboardTypes)
         host.sizingOptions = []
         panel.contentView = host
@@ -397,6 +444,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presentation.timerSetupOpen = false
         presentation.catchUpGameID = nil
         presentation.utility = nil
+        presentation.shelfPeeking = false
+        presentation.pinned = false
         presentation.shelfReceiving = false
         mirror.close()
         previousDashboardFrame = nil
@@ -406,6 +455,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard presentation.utility != tool else { return }
         if presentation.utility == .mirror { mirror.close() }
         presentation.utility = tool
+        leftShelfAt = nil
+        if tool != .shelf { presentation.shelfPeeking = false }
         if tool == .mirror { mirror.open() }
         syncPanel()
     }
@@ -417,15 +468,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if active {
             dashboardOpen = true
             presentation.powerOptionsOpen = false
+            presentation.showsClipboard = false
+            presentation.shelfPeeking = false
             setUtility(.shelf)
             syncPanel()
         }
     }
 
     private func updatePointer() {
-        guard let panel, panel.isVisible else { return }
+        guard let panel, panel.isVisible else {
+            shelfShortcuts.active = []
+            return
+        }
         let layout = presentation.layout
-        let pointer = NSEvent.mouseLocation
+        let pointer = pointerLocation()
         let dashboard = layout.mode == .dashboard
         let triggerArea = layout.mode == .compact ? layout.frame : layout.barFrame
         let overMusic = !dashboard && spotify.track != nil &&
@@ -435,6 +491,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Use the visible layout, not the temporary window bounds used during animation.
         // Give the open island a little slack so incidental edge crossings don't close it.
         let insideDashboard = dashboard && layout.frame.insetBy(dx: -5, dy: -5).contains(pointer)
+        // The compact island can be wider than the dashboard. Its area still counts while the dashboard
+        // is open; otherwise closing would put it back under the pointer and open it again.
+        let besideDashboard = dashboard && !insideDashboard && !presentation.pinned
+            && panelLayout(for: .compact)?.frame.contains(pointer) == true
+        if besideDashboard { approachingDashboard = true } else if insideDashboard || !dashboard { approachingDashboard = false }
+        shelfShortcuts.active = !insideDashboard || presentation.utility != .shelf ? []
+            : (openShelf.selection.isEmpty ? [.paste] : [.paste, .copy])
         if insideDashboard || previousDashboardFrame?.contains(pointer) == false {
             previousDashboardFrame = nil
         }
@@ -442,8 +505,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let start = pointerAtAlert, hypot(pointer.x - start.x, pointer.y - start.y) > 4 { pointerAtAlert = nil }
         let resting = layout.mode == .alert && pointerAtAlert != nil
         let wantsDashboard = dashboard
-            ? insideDashboard || previousDashboardFrame != nil
+            ? insideDashboard || besideDashboard || previousDashboardFrame != nil
             : triggerArea.contains(pointer) && !overMusic && !overTimer && !resting
+                && !dismissedAlert && !(layout.mode == .alert && layout.alertCloseFrame.contains(pointer))
+        if dismissedAlert, layout.mode != .compact || !layout.frame.contains(pointer) { dismissedAlert = false }
         let now = ProcessInfo.processInfo.systemUptime
         if now - urgencyCheckedAt > 0.5 {
             urgencyCheckedAt = now
@@ -456,12 +521,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         alerts.controlsInUse = layout.mode == .compact && (overMusic || overTimer)
         alerts.held = layout.mode == .alert && !resting && layout.frame.contains(pointer)
-        guard !dashboardOpenedByAccessibility, !presentation.shelfReceiving, presentation.utility != .mirror else { return }
-        let dwell = wantsDashboard ? 0.15 : 0.23
+        guard !dashboardOpenedByAccessibility, !presentation.shelfReceiving, !openShelf.menuOpen,
+              presentation.utility != .mirror else { return }
+        closeShelfPeek(pointer: pointer, now: now)
+        // Allows time to come down to the dashboard from beside it.
+        let dwell = wantsDashboard ? 0.15 : (approachingDashboard ? 0.5 : 0.23)
+        if presentation.pinned, !wantsDashboard { return }
         guard wantsDashboard != dashboardOpen, now - pointerChangedAt >= dwell else { return }
         dashboardOpen = wantsDashboard
         if !wantsDashboard { closeDashboardOptions() }
         syncPanel()
+    }
+
+    /// The Shelf is always just above the bottom row.
+    private func isOverShelf(_ pointer: CGPoint) -> Bool {
+        let layout = presentation.layout
+        guard layout.mode == .dashboard, presentation.utility == .shelf, layout.frame.contains(pointer) else { return false }
+        let bottom = layout.frame.minY + IslandPresentation.bottomPadding + IslandPresentation.controlsHeight
+        let height = IslandPresentation.shelfHeight + IslandPresentation.sectionSpacing * 1.5
+        return pointer.y > bottom && pointer.y <= bottom + height
+    }
+
+    /// A Shelf opened by hovering closes once the pointer moves up off it. It stays while the pointer
+    /// is on the bottom row, so those buttons don't move just as they're about to be clicked.
+    private func closeShelfPeek(pointer: CGPoint, now: TimeInterval) {
+        let frame = presentation.layout.frame
+        let onControls = frame.contains(pointer)
+            && pointer.y <= frame.minY + IslandPresentation.bottomPadding + IslandPresentation.controlsHeight
+        guard presentation.shelfPeeking, !onControls, !isOverShelf(pointer), NSEvent.pressedMouseButtons == 0 else {
+            leftShelfAt = nil
+            return
+        }
+        let left = leftShelfAt ?? now
+        leftShelfAt = left
+        if now - left >= 0.4 { setUtility(nil) }
     }
 
     private func syncPanel(animate: Bool = true) {
@@ -542,6 +635,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if panel.frame != frame { panel.setFrame(frame, display: false) }
     }
 
+    /// Up to two items on each side, the more important one next to the camera. Spotify comes first on the left
+    /// and the main game first on the right. The left covers the front app's menus, so with Spotify there,
+    /// a second game joins it only if it's starred.
+    private var compactItems: (leading: [CompactItem], trailing: [CompactItem]) {
+        let games = sports.barGames
+        let main = games.first.map { [CompactItem.game($0.id)] } ?? []
+        let others = otherItems
+        if spotify.track != nil {
+            let second = games.dropFirst().first.flatMap { sports.isStarred($0) ? [CompactItem.game($0.id)] : nil } ?? []
+            return (second + [.music], main + others.prefix(2 - main.count))
+        }
+        if games.count > 1 { return ([.game(games[1].id)], main + others.prefix(1)) }
+        if !main.isEmpty { return others.isEmpty ? ([], main) : (main, Array(others.prefix(2))) }
+        return (Array(others.dropFirst().prefix(1)), Array(others.prefix(1)))
+    }
+
+    /// Everything besides music and games, most important first.
+    private var otherItems: [CompactItem] {
+        var ranked: [(item: CompactItem, rank: Int)] = []
+        if let job = jobs.foremost { ranked.append((.job, job.state == .needsYou ? 0 : (job.finished ? 3 : 5))) }
+        if let meeting = calendar.meeting { ranked.append((.meeting, calendar.joined.contains(meeting.key) ? 6 : 1)) }
+        if let session = timers.session { ranked.append((.timer, session.finished ? 2 : 4)) }
+        return ranked.sorted { $0.rank < $1.rank }.map(\.item)
+    }
+
     private func panelLayout(for mode: IslandPresentation.Mode) -> IslandPresentation.Layout? {
         guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main
         else { return nil }
@@ -562,19 +680,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let hasMusic = spotify.track != nil
-        let activityCount = (calendar.meeting == nil ? 0 : 1) + (timers.session == nil ? 0 : 1)
-        let scoreWidth: CGFloat = sports.displayedGame == nil ? 0 : 124
-        // A job that's simply running gives up its place when the bar is already full.
-        let showsJobs = jobs.foremost.map { $0.state != .working || activityCount < 2 } ?? false
-        let badgesWidth = CGFloat(activityCount) * IslandPresentation.badgeWidth
-            + (showsJobs ? IslandPresentation.jobBadgeWidth : 0)
-        let activityWidth = badgesWidth == 0 ? 0 : badgesWidth + 14
-        let compactTrailingWing = max(12, scoreWidth + activityWidth)
+        let items = compactItems
+        // A score can tighten up to clear the menu bar icon; nothing else can.
+        let reserved = items.trailing.reduce(IslandPresentation.width(of: items.trailing)) { width, item in
+            if case .game = item { return width - 21 }
+            return width
+        }
         let leadingWing: CGFloat
         let trailingWing: CGFloat
         if mode == .compact {
-            leadingWing = hasMusic ? IslandPresentation.musicWingWidth : 12
-            trailingWing = compactTrailingWing
+            leadingWing = IslandPresentation.wingWidth(items.leading, margin: 20)
+            trailingWing = IslandPresentation.wingWidth(items.trailing, margin: 14)
         } else {
             // Alerts carry one message, so the bar's score and badges step aside and both wings match.
             let panelWidth = mode == .dashboard ? IslandPresentation.dashboardWidth : IslandPresentation.alertWidth
@@ -589,8 +705,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let statusBounds = statusWindow.convertToScreen(button.convert(button.bounds, to: nil))
             if statusBounds.maxY >= top - barHeight, statusBounds.minX >= center + cameraWidth / 2 {
                 let clearance = x + width - statusBounds.minX + 6
-                scoreEdgeInset = min(max(14, clearance),
-                                     max(14, trailingWing - (scoreWidth == 0 ? 0 : 89) - activityWidth))
+                scoreEdgeInset = min(max(14, clearance), max(14, trailingWing - reserved))
             }
         }
 
@@ -612,13 +727,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let available = top - screen.visibleFrame.minY - barHeight - 12
             (sportsHeight, contentHeight) = dashboardSize(available: available, hasMusic: hasMusic)
         }
-        let grip: CGFloat = mode == .compact && !hasMusic && scoreWidth == 0 && activityWidth == 0 ? 5 : 0
+        let grip: CGFloat = mode == .compact && items.leading.isEmpty && items.trailing.isEmpty ? 5 : 0
         let height = barHeight + contentHeight + grip
         return IslandPresentation.Layout(
             mode: mode, frame: CGRect(x: x, y: top - height, width: width, height: height),
             leadingWing: leadingWing, trailingWing: trailingWing, cameraWidth: cameraWidth,
             barHeight: barHeight, scoreEdgeInset: scoreEdgeInset,
-            sportsHeight: sportsHeight, contentHeight: contentHeight, showsJobs: showsJobs
+            sportsHeight: sportsHeight, contentHeight: contentHeight,
+            // An alert carries one message, so only the music controls stay beside it.
+            leading: mode == .compact ? items.leading : (hasMusic ? [.music] : []),
+            trailing: mode == .compact ? items.trailing : []
         )
     }
 
@@ -642,7 +760,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let fixedHeight = IslandPresentation.controlsHeight + IslandPresentation.bottomPadding
             + (hasMusic ? IslandPresentation.musicHeight + spacing : 0)
             + (calendar.meeting == nil ? 0 : IslandPresentation.activityHeight + spacing)
-            + (jobs.jobs.isEmpty ? 0 : IslandPresentation.jobsHeight(jobs.visible.count) + spacing)
+            + (jobs.shown.isEmpty ? 0 : IslandPresentation.jobsHeight(jobs.visible.count) + spacing)
             + (timerHeight == 0 ? 0 : timerHeight + spacing)
             + (presentation.utility == .shelf ? IslandPresentation.shelfHeight + spacing : 0)
             + (games.isEmpty ? 0 : spacing)

@@ -27,10 +27,25 @@ enum ShelfTools {
             .appendingPathComponent("Match Island/Shelf", isDirectory: true)
     }
 
+    static var clipboardFolder: URL { folder.deletingLastPathComponent().appendingPathComponent("Clipboard", isDirectory: true) }
+
+    static func isClipboardImage(_ url: URL) -> Bool {
+        url.isFileURL && url.path.hasPrefix(clipboardFolder.standardizedFileURL.path + "/")
+    }
+
+    static func removeClipboardImages(except urls: [URL]) {
+        let kept = Set(urls.map { $0.deletingLastPathComponent().lastPathComponent })
+        let folders = try? FileManager.default.contentsOfDirectory(at: clipboardFolder, includingPropertiesForKeys: nil)
+        for folder in folders ?? [] where !kept.contains(folder.lastPathComponent) {
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
     /// Results stay for a while after leaving the Shelf, in case an app still refers to one.
-    static func removeOldResults(in folder: URL = folder, before date: Date = Date().addingTimeInterval(-2 * 86_400)) {
+    static func removeOldResults(except urls: [URL] = [], before date: Date = Date().addingTimeInterval(-2 * 86_400)) {
         let results = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey])
-        for result in results ?? [] {
+        let kept = Set(urls.map { $0.deletingLastPathComponent().lastPathComponent })
+        for result in results ?? [] where !kept.contains(result.lastPathComponent) {
             if let created = try? result.resourceValues(forKeys: [.creationDateKey]).creationDate, created < date {
                 try? FileManager.default.removeItem(at: result)
             }
@@ -139,6 +154,22 @@ enum ShelfTools {
         guard CGImageDestinationFinalize(target) else { throw Problem(message: "Couldn’t save \(format.rawValue)") }
     }
 
+    // MARK: Pasted content
+
+    static func save(image data: Data, in folder: URL = folder) throws -> URL {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw Problem(message: "Couldn’t read that image") }
+        let result = try newFile(named: "Pasted image", "png", in: folder)
+        try write(image, as: .png, quality: 1, to: result)
+        return result
+    }
+
+    static func save(text: String) throws -> URL {
+        let result = try newFile(named: "Text", "txt")
+        try text.write(to: result, atomically: true, encoding: .utf8)
+        return result
+    }
+
     // MARK: Zip
 
     static func zip(_ urls: [URL]) throws -> URL {
@@ -179,8 +210,8 @@ enum ShelfTools {
     }
 
     /// Each result gets its own folder, so it can keep a plain name.
-    private static func newFile(named name: String, _ fileExtension: String) throws -> URL {
-        let folder = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    private static func newFile(named name: String, _ fileExtension: String, in parent: URL = folder) throws -> URL {
+        let folder = parent.appendingPathComponent(UUID().uuidString, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch { throw Problem(message: "Couldn’t save the result") }

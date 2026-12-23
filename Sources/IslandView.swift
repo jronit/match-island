@@ -18,7 +18,9 @@ final class IslandPresentation: ObservableObject {
         var scoreEdgeInset: CGFloat
         var sportsHeight: CGFloat
         var contentHeight: CGFloat
-        var showsJobs = false
+        /// What the bar shows on each side of the camera, left to right.
+        var leading: [CompactItem] = []
+        var trailing: [CompactItem] = []
 
         var barFrame: CGRect {
             CGRect(x: frame.minX, y: frame.maxY - barHeight, width: frame.width, height: barHeight)
@@ -33,9 +35,20 @@ final class IslandPresentation: ObservableObject {
                    y: barFrame.minY, width: IslandPresentation.musicControlsWidth, height: barHeight)
         }
 
+        var alertCloseFrame: CGRect {
+            CGRect(x: frame.maxX - scoreEdgeInset - 30, y: barFrame.minY, width: 32, height: barHeight)
+        }
+
         var timerControlFrame: CGRect {
-            CGRect(x: frame.maxX - scoreEdgeInset - IslandPresentation.badgeWidth,
-                   y: barFrame.minY, width: IslandPresentation.badgeWidth, height: barHeight)
+            let x: CGFloat
+            if let index = trailing.firstIndex(of: .timer) {
+                x = frame.maxX - scoreEdgeInset - IslandPresentation.width(of: trailing[index...])
+            } else if let index = leading.firstIndex(of: .timer) {
+                x = frame.minX + leadingWing - IslandPresentation.width(of: leading[index...])
+            } else {
+                return .null
+            }
+            return CGRect(x: x, y: barFrame.minY, width: CompactItem.timer.width, height: barHeight)
         }
     }
 
@@ -43,8 +56,17 @@ final class IslandPresentation: ObservableObject {
     static let transitionDuration = 0.3
     nonisolated static let musicControlsWidth: CGFloat = 78
     nonisolated static let musicWingWidth: CGFloat = 108
-    nonisolated static let badgeWidth: CGFloat = 62
-    nonisolated static let jobBadgeWidth: CGFloat = 94
+    nonisolated static let itemSpacing: CGFloat = 10
+
+    nonisolated static func width(of items: some Collection<CompactItem>) -> CGFloat {
+        items.reduce(0) { $0 + $1.width } + itemSpacing * CGFloat(max(0, items.count - 1))
+    }
+
+    /// The bar's width on one side of the camera, including its outer margin.
+    nonisolated static func wingWidth(_ items: [CompactItem], margin: CGFloat) -> CGFloat {
+        items.isEmpty ? 12 : width(of: items) + margin
+    }
+
     @Published var isVisible = UserDefaults.standard.object(forKey: visibilityKey) as? Bool ?? true
     @Published var powerOptionsOpen = false
     @Published var timerSetupOpen = false
@@ -52,6 +74,11 @@ final class IslandPresentation: ObservableObject {
     @Published var followingPath: [FollowingRoute] = []
     @Published var catchUpGameID: SportsGame.ID?
     @Published var utility: Utility?
+    /// Keeps the dashboard open after the pointer leaves.
+    @Published var pinned = false
+    /// The Shelf was opened by hovering, so it closes when the pointer moves off it.
+    @Published var shelfPeeking = false
+    @Published var showsClipboard = false
     @Published var shelfReceiving = false
     /// What needs attention now. Emphasized in the compact bar, or in place while the dashboard is open.
     @Published var urgent: UrgentItem?
@@ -97,8 +124,8 @@ final class IslandPresentation: ObservableObject {
         let width = ((detail ?? "") as NSString).size(withAttributes: [
             .font: NSFont.systemFont(ofSize: jobDetailSize)
         ]).width
-        // Leaves out the icon and the Open button.
-        return width > alertWidth - contentInset * 2 - 98 ? 50 : activityHeight
+        // Leaves out the icon.
+        return width > alertWidth - contentInset * 2 - 40 ? 50 : activityHeight
     }
 
     static func jobsHeight(_ count: Int) -> CGFloat {
@@ -119,6 +146,20 @@ final class IslandPresentation: ObservableObject {
     }
 }
 
+/// Something the compact island can show beside the camera.
+enum CompactItem: Hashable {
+    case music, game(SportsGame.ID), job, meeting, timer
+
+    var width: CGFloat {
+        switch self {
+        case .music: 88
+        case .game: 110
+        case .job: 94
+        case .meeting, .timer: 62
+        }
+    }
+}
+
 struct IslandView: View {
     @ObservedObject var spotify: Spotify
     @ObservedObject var sports: LiveSports
@@ -126,6 +167,7 @@ struct IslandView: View {
     @ObservedObject var timers: IslandTimers
     @ObservedObject var jobs: IslandJobs
     @ObservedObject var shelf: IslandShelf
+    let clipboard: ClipboardHistory
     @ObservedObject var mirror: IslandMirror
     @ObservedObject var alerts: AlertCenter
     @ObservedObject var presentation: IslandPresentation
@@ -134,14 +176,22 @@ struct IslandView: View {
     let setDashboardExpanded: (Bool) -> Void
     let setTimerSetup: (Bool) -> Void
     let setUtility: (IslandPresentation.Utility?) -> Void
+    let peekShelf: () -> Void
     let setCatchUpGame: (SportsGame.ID?) -> Void
     let togglePowerOptions: () -> Void
+    let dismissAlert: () -> Void
     let hideIsland: () -> Void
     let quit: () -> Void
+    @State private var shelfHover: Task<Void, Never>?
+    @State private var hoveredGameID: SportsGame.ID?
+    @State private var catchUpHover: Task<Void, Never>?
+    /// Where the pointer was when a game last opened or closed.
+    @State private var catchUpPointer = CGPoint.zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var idle: Bool {
-        spotify.track == nil && sports.displayedGame == nil && calendar.meeting == nil && timers.session == nil
-            && jobs.jobs.isEmpty
+        spotify.track == nil && sports.barGames.isEmpty && calendar.meeting == nil && timers.session == nil
+            && jobs.shown.isEmpty
     }
 
     private enum DashboardSection { case music, shelf, meeting, jobs, timer, games, mirror }
@@ -151,9 +201,8 @@ struct IslandView: View {
         if presentation.utility == .mirror { return calendar.meeting == nil ? [.mirror] : [.meeting, .mirror] }
         var sections: [DashboardSection] = []
         if spotify.track != nil { sections.append(.music) }
-        if presentation.utility == .shelf { sections.append(.shelf) }
         if calendar.meeting != nil { sections.append(.meeting) }
-        if !jobs.jobs.isEmpty { sections.append(.jobs) }
+        if !jobs.shown.isEmpty { sections.append(.jobs) }
         if presentation.timerSetupOpen || timers.session != nil { sections.append(.timer) }
         if !sports.expandedGames.isEmpty { sections.append(.games) }
         let first: DashboardSection? = switch presentation.lifted {
@@ -166,6 +215,8 @@ struct IslandView: View {
         if let first, let index = sections.firstIndex(of: first) {
             sections.insert(sections.remove(at: index), at: 0)
         }
+        // Opens right above its icon, so it appears under the pointer and nothing above it moves.
+        if presentation.utility == .shelf { sections.append(.shelf) }
         return sections
     }
 
@@ -173,17 +224,38 @@ struct IslandView: View {
         presentation.urgent == item && presentation.lifted != item && presentation.utility != .mirror
     }
 
-    /// Everything is white until something is urgent; then the rest steps back.
-    private func compactColor(_ item: UrgentItem) -> Color {
-        presentation.urgent == nil || presentation.urgent == item ? IslandStyle.text : IslandStyle.muted
+    /// Everything is white until something on the bar is urgent; then the rest steps back.
+    private func compactColor(_ item: CompactItem) -> Color {
+        let urgent = (layout.leading + layout.trailing).first(where: isUrgent)
+        return urgent == nil || urgent == item ? IslandStyle.text : IslandStyle.muted
     }
+
+    private func isUrgent(_ item: CompactItem) -> Bool {
+        switch (item, presentation.urgent) {
+        case (.meeting, .meeting), (.timer, .timer): true
+        case (.job, .job(let id)): jobs.foremost?.id == id
+        case (.game(let shown), .game(let id)): shown == id
+        default: false
+        }
+    }
+
     private var layout: IslandPresentation.Layout { presentation.layout }
     private var compactMode: Bool { layout.mode == .compact }
 
     var body: some View {
         VStack(spacing: 0) {
             if layout.mode == .dashboard {
-                Color.clear.frame(height: layout.barHeight).accessibilityHidden(true)
+                HStack {
+                    Spacer()
+                    // Mirror already stays open until it's closed.
+                    if presentation.utility != .mirror {
+                        PinButton(pinned: $presentation.pinned)
+                            .frame(width: 26, height: 26)
+                            // Lines up with the last button in the bottom row, clear of the menu bar icon.
+                            .padding(.trailing, layout.scoreEdgeInset + 10)
+                    }
+                }
+                .frame(height: layout.barHeight)
             } else {
                 compactBar
             }
@@ -223,8 +295,10 @@ struct IslandView: View {
         }
         .background {
             // Solid black in every state, so the open island still reads as part of the camera notch.
-            NotchShell(shoulder: compactMode ? 9 : 13, radius: compactMode ? 13 : 25)
-                .fill(.black)
+            let shell = NotchShell(shoulder: compactMode ? 9 : 13, radius: compactMode ? 13 : 25)
+            shell.fill(.black)
+                .overlay(alignment: .topLeading) { albumGlow }
+                .clipShape(shell)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -243,38 +317,28 @@ struct IslandView: View {
         }
     }
 
+    private var albumTint: Color { spotify.light?.tint ?? IslandStyle.text }
+
+    /// Lights the player from its cover. Stays off when something urgent has taken the top spot.
+    @ViewBuilder private var albumGlow: some View {
+        if let light = spotify.light, layout.mode == .dashboard, sections.first == .music {
+            AlbumGlow(light: light)
+                .id(ObjectIdentifier(light.glow))
+                .opacity(spotify.track?.playing == true ? 0.62 : 0.28)
+                // Centers the light on the cover.
+                .offset(x: IslandPresentation.contentInset + IslandPresentation.musicHeight / 2 - 64,
+                        y: layout.barHeight + (IslandPresentation.musicHeight - AlbumGlow.size.height) / 2)
+                .transition(.opacity)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.5), value: spotify.track?.playing)
+        }
+    }
+
     private var compactBar: some View {
         HStack(spacing: 0) {
-            Group {
-                if let track = spotify.track {
-                    HStack(spacing: 4) {
-                        Button(action: spotify.open) {
-                            HStack(spacing: 5) {
-                                cover(20)
-                                TimelineView(.animation(minimumInterval: 0.25, paused: !track.playing)) { _ in
-                                    progress(track, height: 2)
-                                }
-                                .frame(width: 15)
-                            }
-                            .padding(.vertical, 3)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Open Spotify, \(track.title)")
-                        .help("Open Spotify")
-
-                        Button { spotify.send(.toggle) } label: {
-                            Image(systemName: track.playing ? "pause.fill" : "play.fill")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 26, height: 27)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(IslandIconButtonStyle())
-                        .accessibilityLabel(track.playing ? "Pause Spotify" : "Play Spotify")
-                    }
-                    .frame(width: IslandPresentation.musicControlsWidth)
-                    .offset(x: layout.musicControlsCenter - layout.leadingWing / 2)
+            HStack(spacing: IslandPresentation.itemSpacing) {
+                Spacer(minLength: 0)
+                ForEach(layout.leading, id: \.self) { item in
+                    compactItem(item).frame(width: item.width).transition(.opacity)
                 }
             }
             .frame(width: layout.leadingWing)
@@ -283,58 +347,109 @@ struct IslandView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
-            HStack(spacing: 0) {
-                if compactMode {
-                    if let game = sports.displayedGame {
-                        ViewThatFits(in: .horizontal) {
-                            scoreStrip(game, crestSize: 20, scoreSize: 15)
-                            scoreStrip(game, crestSize: 18, scoreSize: 14)
-                            scoreStrip(game, crestSize: 16, scoreSize: 13)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("\(game.matchup), \(game.score)")
+            HStack(spacing: IslandPresentation.itemSpacing) {
+                ForEach(layout.trailing, id: \.self) { item in
+                    // A score gives up space first, to clear the menu bar icon.
+                    if case .game = item {
+                        compactItem(item).frame(maxWidth: .infinity).transition(.opacity)
+                    } else {
+                        compactItem(item).frame(width: item.width).transition(.opacity)
                     }
-                    if layout.showsJobs, let job = jobs.foremost {
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            compactBadge(job.icon, jobBadge(job, at: context.date), color: compactColor(.job(job.id)))
-                                .lineLimit(1)
-                                .accessibilityLabel("\(job.title), \(job.status(at: context.date))")
-                        }
-                        .frame(width: IslandPresentation.jobBadgeWidth)
-                    }
-                    if let meeting = calendar.meeting {
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            compactBadge("calendar", meeting.countdown(at: context.date), color: compactColor(.meeting))
-                                .accessibilityLabel("\(meeting.title), \(meeting.countdown(at: context.date))")
-                        }
-                        .frame(width: IslandPresentation.badgeWidth)
-                    }
-                    if let session = timers.session {
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            if session.finished {
-                                compactBadge("checkmark.circle", "Done", color: compactColor(.timer))
-                                    .accessibilityLabel("\(session.kind.rawValue) complete")
-                            } else {
-                                Button(action: timers.togglePause) {
-                                    compactBadge(session.paused ? "pause.fill" : session.kind.icon,
-                                                 session.countdown(at: context.date), color: compactColor(.timer))
-                                        .frame(maxWidth: .infinity, minHeight: 24)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(IslandIconButtonStyle())
-                                .accessibilityLabel(session.paused ? "Resume \(session.kind.rawValue)" : "Pause \(session.kind.rawValue)")
-                                .accessibilityValue(session.countdown(at: context.date))
-                            }
-                        }
-                        .frame(width: IslandPresentation.badgeWidth)
-                    }
+                }
+                // A finished timer has its own Dismiss button.
+                if layout.mode == .alert, alerts.current?.kind != .timer {
+                    Spacer(minLength: 0)
+                    CloseButton(label: "Dismiss", action: dismissAlert).frame(width: 26, height: 26)
                 }
             }
             .padding(.trailing, layout.trailingWing > 12 ? layout.scoreEdgeInset : 0)
             .frame(width: layout.trailingWing)
         }
         .frame(height: layout.barHeight)
+    }
+
+    @ViewBuilder private func compactItem(_ item: CompactItem) -> some View {
+        switch item {
+        case .music:
+            if let track = spotify.track {
+                musicControls(track)
+                    .frame(width: IslandPresentation.musicControlsWidth)
+                    .padding(.trailing, item.width - IslandPresentation.musicControlsWidth)
+            }
+        case .game(let id):
+            if let game = sports.barGames.first(where: { $0.id == id }) {
+                ViewThatFits(in: .horizontal) {
+                    scoreStrip(game, crestSize: 20, scoreSize: 15)
+                    scoreStrip(game, crestSize: 18, scoreSize: 14)
+                    scoreStrip(game, crestSize: 16, scoreSize: 13)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(game.matchup), \(game.score)")
+            }
+        case .job:
+            if let job = jobs.foremost {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    compactBadge(job.icon, jobBadge(job, at: context.date), color: compactColor(item))
+                        .lineLimit(1)
+                        .accessibilityLabel("\(job.title), \(job.status(at: context.date))")
+                }
+            }
+        case .meeting:
+            if let meeting = calendar.meeting {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    compactBadge("calendar", meeting.countdown(at: context.date), color: compactColor(item))
+                        .accessibilityLabel("\(meeting.title), \(meeting.countdown(at: context.date))")
+                }
+            }
+        case .timer:
+            if let session = timers.session {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    if session.finished {
+                        compactBadge("checkmark.circle", "Done", color: compactColor(item))
+                            .accessibilityLabel("\(session.kind.rawValue) complete")
+                    } else {
+                        Button(action: timers.togglePause) {
+                            compactBadge(session.paused ? "pause.fill" : session.kind.icon,
+                                         session.countdown(at: context.date), color: compactColor(item))
+                                .frame(maxWidth: .infinity, minHeight: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(IslandIconButtonStyle())
+                        .accessibilityLabel(session.paused ? "Resume \(session.kind.rawValue)" : "Pause \(session.kind.rawValue)")
+                        .accessibilityValue(session.countdown(at: context.date))
+                    }
+                }
+            }
+        }
+    }
+
+    private func musicControls(_ track: Track) -> some View {
+        HStack(spacing: 4) {
+            Button(action: spotify.open) {
+                HStack(spacing: 7) {
+                    cover(20)
+                    PlaybackBars(color: track.playing ? albumTint : IslandStyle.muted,
+                                 moving: track.playing && !reduceMotion)
+                        .frame(width: PlaybackBars.size.width, height: PlaybackBars.size.height)
+                        .accessibilityHidden(true)
+                }
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open Spotify, \(track.title)")
+            .help("Open Spotify")
+
+            Button { spotify.send(.toggle) } label: {
+                Image(systemName: track.playing ? "pause.fill" : "play.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 26, height: 27)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(IslandIconButtonStyle())
+            .accessibilityLabel(track.playing ? "Pause Spotify" : "Play Spotify")
+        }
     }
 
     private func compactBadge(_ icon: String, _ text: String, color: Color) -> some View {
@@ -345,7 +460,7 @@ struct IslandView: View {
     }
 
     private func jobBadge(_ job: Job, at now: Date) -> String {
-        if job.state == .working, jobs.jobs.count > 1 { return "\(jobs.jobs.count) running" }
+        if job.state == .working, jobs.shown.count > 1 { return "\(jobs.shown.count) running" }
         return job.source == .note ? "New" : job.status(at: now)
     }
 
@@ -361,7 +476,11 @@ struct IslandView: View {
         }
         return VStack(spacing: IslandPresentation.jobSpacing) {
             ForEach(list) { job in
-                jobRow(job).modifier(Highlight(active: isHighlighted(.job(job.id))))
+                jobRow(job)
+                    .modifier(Highlight(active: isHighlighted(.job(job.id))))
+                    .modifier(Closable(label: job.finished ? "Clear \(job.title)" : "Hide \(job.title). It keeps running.") {
+                        jobs.hide(job)
+                    })
             }
         }
     }
@@ -390,11 +509,13 @@ struct IslandView: View {
         case .music:
             if let track = spotify.track { player(track) }
         case .shelf:
-            ShelfPane(shelf: shelf, isReceiving: presentation.shelfReceiving)
+            ShelfPane(shelf: shelf, clipboard: clipboard, showsClipboard: $presentation.showsClipboard,
+                      isReceiving: presentation.shelfReceiving)
         case .meeting:
             if let meeting = calendar.meeting {
                 MeetingRow(meeting: meeting) { calendar.join(meeting) }
                     .modifier(Highlight(active: isHighlighted(.meeting)))
+                    .modifier(Closable(label: "Hide this meeting") { calendar.hide(meeting) })
             }
         case .timer:
             if presentation.timerSetupOpen {
@@ -422,6 +543,8 @@ struct IslandView: View {
 
     private var scoreStack: some View {
         let games = orderedGames
+        // Keeps the scroll bar at the edge, clear of the close buttons.
+        let scrollBar: CGFloat = 12
         return ScrollView {
             VStack(spacing: IslandPresentation.gameSpacing) {
                 ForEach(games) { game in
@@ -431,14 +554,43 @@ struct IslandView: View {
                                               spacing: IslandPresentation.gameSpacing))
                 }
             }
-            // Room for a highlight's edges, which the scroll view would otherwise clip.
-            .padding(.horizontal, Highlight.outset.width)
+            // Room for a highlight's edges and the close buttons, which the scroll view would otherwise clip.
+            .padding(.horizontal, Closable.margin)
+            .padding(.trailing, scrollBar)
             .padding(.vertical, Highlight.outset.height)
         }
         .scrollIndicators(.automatic)
         .frame(height: layout.sportsHeight + Highlight.outset.height * 2)
-        .padding(.horizontal, -Highlight.outset.width)
+        .padding(.horizontal, -Closable.margin)
+        .padding(.trailing, -scrollBar)
         .padding(.vertical, -Highlight.outset.height)
+        .onDisappear {
+            catchUpHover?.cancel()
+            hoveredGameID = nil
+        }
+    }
+
+    /// Shows recent plays once the pointer rests on a game. Passing over games changes nothing,
+    /// and an open one stays open for the same moment, so rows don't shift along the way.
+    private func gameHovered(_ game: SportsGame, _ hovering: Bool) {
+        if hovering {
+            hoveredGameID = game.id
+        } else {
+            // The next game may have reported the pointer first.
+            guard hoveredGameID == game.id else { return }
+            hoveredGameID = nil
+        }
+        let target = hovering && game.isLive ? game.id : nil
+        catchUpHover?.cancel()
+        guard target != presentation.catchUpGameID else { return }
+        catchUpHover = Task {
+            try? await Task.sleep(for: .seconds(0.6))
+            // A row that slid under a still pointer wasn't chosen.
+            while !Task.isCancelled, NSEvent.mouseLocation == catchUpPointer { try? await Task.sleep(for: .seconds(0.1)) }
+            guard !Task.isCancelled else { return }
+            catchUpPointer = NSEvent.mouseLocation
+            setCatchUpGame(target)
+        }
     }
 
     private func gameRow(_ game: SportsGame) -> some View {
@@ -453,7 +605,7 @@ struct IslandView: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(game.matchup), \(game.score)")
-                gameStatus(game, hovering: hovering)
+                gameStatus(game)
                     .frame(width: 96, alignment: .trailing)
             }
             .frame(height: IslandPresentation.gameHeight)
@@ -467,28 +619,17 @@ struct IslandView: View {
         .frame(height: IslandPresentation.gameHeight(hasPlay: play != nil, catchUpCount: recent?.count), alignment: .top)
         .contentShape(Rectangle())
 
-        return Group {
-            if game.isLive {
-                card
-                    .onHover { hovering in
-                        if hovering {
-                            setCatchUpGame(game.id)
-                        } else if presentation.catchUpGameID == game.id {
-                            setCatchUpGame(nil)
-                        }
-                    }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel(game.matchup)
-                    .accessibilityAction(named: Text(recent == nil ? "Show recent scoring plays" : "Hide recent scoring plays")) {
-                        setCatchUpGame(recent == nil ? game.id : nil)
-                    }
-                    .accessibilityAction(named: Text("Stop following")) {
-                        if !game.isReplay { sports.stopFollowing(game) }
-                    }
-            } else {
-                card
+        return card
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(game.matchup)
+            .accessibilityAction(named: Text(recent == nil ? "Show recent scoring plays" : "Hide recent scoring plays")) {
+                if game.isLive { setCatchUpGame(recent == nil ? game.id : nil) }
             }
-        }
+            .modifier(Closable(label: game.isReplay ? "Close this replay" : "Stop following this game",
+                               rowHeight: IslandPresentation.gameHeight, hoverChanged: { hovering in
+                gameHovered(game, hovering)
+            }, starred: game.isLive && !game.isReplay && sports.liveGames.count > 1 ? sports.isStarred(game) : nil,
+               toggleStar: { sports.toggleStar(game) }) { sports.hide(game) })
     }
 
     private func teamLine(_ side: GameSide) -> some View {
@@ -506,27 +647,16 @@ struct IslandView: View {
         .frame(height: 19)
     }
 
-    /// The clock, with the league below it. Hovering swaps the league for Unfollow.
-    private func gameStatus(_ game: SportsGame, hovering: Bool) -> some View {
+    /// The clock, with the league below it.
+    private func gameStatus(_ game: SportsGame) -> some View {
         let delayed = sports.unavailableLeagues.contains(game.league.id)
         return VStack(alignment: .trailing, spacing: 4) {
             Text(game.clock.isEmpty ? (game.isLive ? "Live" : "Final") : game.clock)
                 .foregroundStyle(game.isLive && !delayed ? IslandStyle.live : IslandStyle.muted)
                 .frame(height: 19)
-            if hovering && !game.isReplay {
-                Button("Unfollow") { sports.stopFollowing(game) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(IslandStyle.text)
-                    .underline()
-                    .frame(height: 19)
-                    .contentShape(Rectangle())
-                    .accessibilityLabel("Stop following \(game.matchup)")
-                    .help("Stop following this game")
-            } else {
-                Text(game.isReplay ? "Replay" : (delayed ? "Feed delayed" : game.league.name))
-                    .foregroundStyle(IslandStyle.muted)
-                    .frame(height: 19)
-            }
+            Text(game.isReplay ? "Replay" : (delayed ? "Feed delayed" : game.league.name))
+                .foregroundStyle(IslandStyle.muted)
+                .frame(height: 19)
         }
         .font(IslandStyle.caption)
         .lineLimit(1)
@@ -630,7 +760,11 @@ struct IslandView: View {
 
     private func player(_ track: Track) -> some View {
         HStack(spacing: 16) {
-            Button(action: spotify.open) { cover(IslandPresentation.musicHeight) }
+            Button(action: spotify.open) {
+                cover(IslandPresentation.musicHeight)
+                    .scaleEffect(track.playing ? 1 : 0.93)
+                    .animation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0.2), value: track.playing)
+            }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Open Spotify, \(track.title)")
                 .help("Open Spotify")
@@ -639,11 +773,11 @@ struct IslandView: View {
                 Button(action: spotify.open) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(track.title)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                         Text(track.artist)
-                            .font(.system(size: 12))
+                            .font(.system(size: 13))
                             .foregroundStyle(IslandStyle.muted)
                             .lineLimit(1)
                     }
@@ -653,7 +787,7 @@ struct IslandView: View {
                 .buttonStyle(.plain)
                 .help("Open Spotify")
 
-                SpotifyTimeline(track: track) { position in
+                SpotifyTimeline(track: track, tint: albumTint) { position in
                     spotify.seek(to: position, trackID: track.id)
                 }
                 .id(track.id)
@@ -674,6 +808,8 @@ struct IslandView: View {
         Group {
             if let artwork = spotify.artwork {
                 Image(nsImage: artwork).resizable().scaledToFill()
+                    .id(ObjectIdentifier(artwork))
+                    .transition(.opacity)
             } else {
                 ZStack {
                     IslandStyle.fill
@@ -684,7 +820,8 @@ struct IslandView: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: size > 18 ? 9 : 4))
+        .clipShape(RoundedRectangle(cornerRadius: size > 40 ? 9 : 5))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: spotify.artwork)
         .accessibilityHidden(true)
     }
 
@@ -692,7 +829,7 @@ struct IslandView: View {
         let primary = command == .toggle
         return Button { spotify.send(command) } label: {
             Image(systemName: icon)
-                .font(.system(size: primary ? 20 : 13, weight: .semibold))
+                .font(.system(size: primary ? 22 : 15, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 30, height: 26)
                 .contentShape(Rectangle())
@@ -708,10 +845,19 @@ struct IslandView: View {
             quietIcon(shelf.items.isEmpty ? "tray" : "tray.fill",
                       label: shelf.items.isEmpty ? "Shelf" : "Shelf, \(shelf.items.count) items",
                       active: presentation.utility == .shelf) {
-                setUtility(presentation.utility == .shelf ? nil : .shelf)
+                shelfHover?.cancel()
+                if presentation.shelfPeeking {
+                    presentation.shelfPeeking = false
+                } else {
+                    setUtility(presentation.utility == .shelf ? nil : .shelf)
+                }
             }
-            quietIcon("camera", label: "Mirror", active: presentation.utility == .mirror) {
+            .onHover(perform: shelfIconHovered)
+            .onDisappear { shelfHover?.cancel() }
+            quietButton(label: "Mirror", active: presentation.utility == .mirror) {
                 setUtility(presentation.utility == .mirror ? nil : .mirror)
+            } icon: {
+                MirrorIcon()
             }
             // Last in its group, so the other tools stay put while a timer is running.
             if timers.session == nil && presentation.utility != .mirror {
@@ -721,6 +867,19 @@ struct IslandView: View {
                 }
             }
             Spacer()
+            if !hiddenNames.isEmpty, !presentation.powerOptionsOpen, presentation.utility != .mirror {
+                Button(action: showHidden) {
+                    Text("Show \(hiddenNames.count) hidden")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(IslandStyle.muted)
+                        .padding(.horizontal, 8)
+                        .frame(height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(IslandIconButtonStyle())
+                .help("Bring back " + hiddenNames.formatted())
+                Spacer()
+            }
             if presentation.powerOptionsOpen {
                 compactAction("Hide", label: "Hide Island", action: hideIsland)
                 compactAction("Quit", label: "Quit Match Island", action: quit)
@@ -736,6 +895,28 @@ struct IslandView: View {
         .frame(height: IslandPresentation.controlsHeight)
     }
 
+    /// Everything closed from the island that could still be shown.
+    private var hiddenNames: [String] {
+        calendar.hiddenMeetings.map(\.title) + jobs.hiddenJobs.map(\.title) + sports.hiddenGames.map(\.matchup)
+    }
+
+    private func showHidden() {
+        calendar.showHiddenMeetings()
+        jobs.showHiddenJobs()
+        sports.showHiddenGames()
+    }
+
+    /// Opens the Shelf once the pointer rests on its icon. Passing over it does nothing,
+    /// and Mirror stays open until it's closed on purpose.
+    private func shelfIconHovered(_ hovering: Bool) {
+        shelfHover?.cancel()
+        guard hovering, presentation.utility == nil else { return }
+        shelfHover = Task {
+            try? await Task.sleep(for: .seconds(0.2))
+            if !Task.isCancelled, layout.mode == .dashboard, presentation.utility == nil { peekShelf() }
+        }
+    }
+
     private func compactAction(_ title: String, label: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .buttonStyle(UtilityButtonStyle())
@@ -744,8 +925,13 @@ struct IslandView: View {
     }
 
     private func quietIcon(_ icon: String, label: String, active: Bool = false, action: @escaping () -> Void) -> some View {
+        quietButton(label: label, active: active, action: action) { Image(systemName: icon) }
+    }
+
+    private func quietButton(label: String, active: Bool, action: @escaping () -> Void,
+                             @ViewBuilder icon: () -> some View) -> some View {
         Button(action: action) {
-            Image(systemName: icon)
+            icon()
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(active ? IslandStyle.text : IslandStyle.muted)
                 .frame(width: 30, height: 26)
@@ -756,22 +942,106 @@ struct IslandView: View {
         .accessibilityAddTraits(active ? [.isSelected] : [])
         .help(label)
     }
-
-    private func progress(_ track: Track, height: CGFloat) -> some View {
-        GeometryReader { geometry in
-            let fraction = track.duration > 0 ? track.elapsed / track.duration : 0
-            Capsule().fill(.white.opacity(0.17))
-                .overlay(alignment: .leading) {
-                    Capsule().fill(track.playing ? IslandStyle.text : IslandStyle.muted)
-                        .frame(width: geometry.size.width * fraction)
-                }
-        }
-        .frame(height: height)
-        .accessibilityHidden(true)
-    }
 }
 
 /// Marks something that became urgent while the dashboard was open, without moving it.
+private struct CloseButton: View {
+    let label: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(hovering ? IslandStyle.text : IslandStyle.faint)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(label)
+        .help(label)
+    }
+}
+
+private struct StarButton: View {
+    let starred: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: starred ? "star.fill" : "star")
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(hovering ? IslandStyle.text : (starred ? IslandStyle.muted : IslandStyle.faint))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel("Show in the small island")
+        .accessibilityAddTraits(starred ? .isSelected : [])
+        .help(starred ? "Remove star" : "Show in the small island")
+    }
+}
+
+private struct PinButton: View {
+    @Binding var pinned: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        Button { pinned.toggle() } label: {
+            Image(systemName: pinned ? "pin.fill" : "pin")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(pinned || hovering ? IslandStyle.text : IslandStyle.faint)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel("Keep open")
+        .accessibilityAddTraits(pinned ? .isSelected : [])
+        .help(pinned ? "Unpin" : "Keep open")
+    }
+}
+
+/// Shows a small close button in the margin while the pointer is on a row, so nothing in the row moves.
+private struct Closable: ViewModifier {
+    static let margin: CGFloat = 16
+    let label: String
+    var rowHeight = IslandPresentation.activityHeight
+    var hoverChanged: (Bool) -> Void = { _ in }
+    /// Whether the row is starred, if it can be.
+    var starred: Bool?
+    var toggleStar: () -> Void = {}
+    let close: () -> Void
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, Self.margin)
+            .contentShape(Rectangle())
+            .overlay(alignment: .topTrailing) {
+                if hovering {
+                    CloseButton(label: label, action: close).frame(width: Self.margin, height: rowHeight)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                // A chosen game keeps its star, so it's clear which ones the small island shows.
+                if let starred, starred || hovering {
+                    StarButton(starred: starred, action: toggleStar).frame(width: Self.margin, height: rowHeight)
+                }
+            }
+            .onHover {
+                hovering = $0
+                hoverChanged($0)
+            }
+            .padding(.horizontal, -Self.margin)
+            .accessibilityAction(named: Text(label), close)
+    }
+}
+
 private struct Highlight: ViewModifier {
     static let outset = CGSize(width: 9, height: 5)
     let active: Bool
@@ -806,10 +1076,15 @@ private struct SectionRule: ViewModifier {
 
 private struct SpotifyTimeline: View {
     let track: Track
+    let tint: Color
     let seek: (TimeInterval) -> Void
     @GestureState private var isDragging = false
     @State private var dragPosition: TimeInterval?
     @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Thickens under the pointer to show it can be dragged.
+    private var barHeight: CGFloat { hovering || dragPosition != nil ? 6 : 3 }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.25, paused: !track.playing || dragPosition != nil)) { _ in
@@ -821,15 +1096,11 @@ private struct SpotifyTimeline: View {
                     let fill = track.duration > 0 ? width * elapsed / track.duration : 0
                     ZStack(alignment: .leading) {
                         Capsule().fill(.white.opacity(0.17))
-                            .frame(width: width, height: 2.5)
-                        Capsule().fill(track.playing || dragPosition != nil ? IslandStyle.text : IslandStyle.muted)
-                            .frame(width: fill, height: 2.5)
-                        if hovering || dragPosition != nil {
-                            Circle().fill(.white)
-                                .frame(width: 8, height: 8)
-                                .offset(x: min(max(fill - 4, 0), width - 8))
-                        }
+                            .frame(width: width, height: barHeight)
+                        Capsule().fill(track.playing || dragPosition != nil ? tint : IslandStyle.muted)
+                            .frame(width: fill, height: barHeight)
                     }
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: barHeight)
                     .padding(.horizontal, inset)
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())

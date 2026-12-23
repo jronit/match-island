@@ -7,13 +7,15 @@ struct ShelfTracker: NSViewRepresentable {
     let shelf: IslandShelf
     /// Passed in so tooltips are replaced when the items change.
     let items: [URL]
+    /// Offers to put recent copies on the Shelf.
+    let keep: (([URL]) -> Void)?
 
     static let tileWidth: CGFloat = 88
     static let tileHeight: CGFloat = 78
     /// Leaves the edge of a fifth tile showing, so it is clear there are more.
     static let spacing: CGFloat = 4
 
-    func makeNSView(context: Context) -> TrackingView { TrackingView(shelf: shelf) }
+    func makeNSView(context: Context) -> TrackingView { TrackingView(shelf: shelf, keep: keep) }
     func updateNSView(_ view: TrackingView, context: Context) { view.updateToolTips(items) }
 
     /// The tile at a horizontal position, or nil in a gap or past the end.
@@ -37,6 +39,7 @@ struct ShelfTracker: NSViewRepresentable {
         private enum Gesture { case none, pressed, selecting, draggingOut }
 
         private let shelf: IslandShelf
+        private let keep: (([URL]) -> Void)?
         private var gesture = Gesture.none
         private var start = CGPoint.zero
         private var pressed: URL?
@@ -44,9 +47,12 @@ struct ShelfTracker: NSViewRepresentable {
         private var selectionBefore: Set<URL> = []
         private var describedItems: [URL] = []
 
-        init(shelf: IslandShelf) {
+        init(shelf: IslandShelf, keep: (([URL]) -> Void)?) {
             self.shelf = shelf
+            self.keep = keep
             super.init(frame: .zero)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                           owner: self))
             setAccessibilityElement(false)
         }
 
@@ -56,9 +62,20 @@ struct ShelfTracker: NSViewRepresentable {
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+        override func mouseEntered(with event: NSEvent) { updateHover(event) }
+        override func mouseMoved(with event: NSEvent) { updateHover(event) }
+        override func mouseExited(with event: NSEvent) { shelf.hovered = nil }
+
+        private func updateHover(_ event: NSEvent) {
+            let x = convert(event.locationInWindow, from: nil).x
+            let item = ShelfTracker.index(at: x, count: shelf.items.count).map { shelf.items[$0] }
+            if shelf.hovered != item { shelf.hovered = item }
+        }
+
         private func extends(_ event: NSEvent) -> Bool { !event.modifierFlags.isDisjoint(with: [.command, .shift]) }
 
         override func mouseDown(with event: NSEvent) {
+            if event.modifierFlags.contains(.control) { return showMenu(event) }
             gesture = .pressed
             start = convert(event.locationInWindow, from: nil)
             pressed = ShelfTracker.index(at: start.x, count: shelf.items.count).map { shelf.items[$0] }
@@ -81,7 +98,9 @@ struct ShelfTracker: NSViewRepresentable {
             autoscroll(with: event)
             let x = convert(event.locationInWindow, from: nil).x
             let range = ShelfTracker.indices(from: start.x, to: x, count: shelf.items.count)
-            shelf.select(selectionBefore.union(shelf.items[range]))
+            // A later Shift-click works from the end where the drag began.
+            let anchor = x < start.x ? range.last : range.first
+            shelf.select(selectionBefore.union(shelf.items[range]), from: anchor.map { shelf.items[$0] }, keeping: selectionBefore)
         }
 
         override func mouseUp(with event: NSEvent) {
@@ -91,16 +110,62 @@ struct ShelfTracker: NSViewRepresentable {
                 shelf.extendSelection(to: pressed)
             } else if event.modifierFlags.contains(.command) {
                 shelf.toggle(pressed)
+            } else if event.clickCount == 2 {
+                shelf.select([pressed])
+                shelf.open([pressed])
             } else if wasSelected {
                 shelf.select(shelf.selection.count == 1 ? [] : [pressed])
             }
         }
 
+        override func rightMouseDown(with event: NSEvent) { showMenu(event) }
+
+        private func showMenu(_ event: NSEvent) {
+            gesture = .none
+            let x = convert(event.locationInWindow, from: nil).x
+            let clicked = ShelfTracker.index(at: x, count: shelf.items.count).map { shelf.items[$0] }
+            if let clicked {
+                if !shelf.selection.contains(clicked) { shelf.select([clicked]) }
+            } else {
+                shelf.select([])
+            }
+            shelf.menuOpen = true
+            let menu = makeMenu()
+            if menu.numberOfItems > 0 { NSMenu.popUpContextMenu(menu, with: event, for: self) }
+            shelf.menuOpen = false
+        }
+
+        /// Acts on the selection, or offers Paste in an empty spot.
+        func makeMenu() -> NSMenu {
+            let menu = NSMenu()
+            func add(_ title: String, _ action: Selector) {
+                menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+            }
+            if shelf.selection.isEmpty {
+                if keep == nil { add("Paste", #selector(pasteItems)) }
+            } else {
+                add("Open", #selector(openItems))
+                if shelf.selectedItems.contains(where: \.isFileURL) { add("Show in Finder", #selector(showItems)) }
+                add("Copy", #selector(copyItems))
+                if keep != nil { add("Keep on Shelf", #selector(keepItems)) }
+                menu.addItem(.separator())
+                add(keep == nil ? "Remove from Shelf" : "Remove", #selector(removeItems))
+            }
+            return menu
+        }
+
+        @objc private func keepItems() { keep?(shelf.selectedItems) }
+        @objc private func pasteItems() { shelf.paste() }
+        @objc private func openItems() { shelf.open(shelf.selectedItems) }
+        @objc private func showItems() { shelf.showInFinder(shelf.selectedItems.filter(\.isFileURL)) }
+        @objc private func copyItems() { shelf.copy(shelf.selectedItems) }
+        @objc private func removeItems() { shelf.remove(shelf.selection) }
+
         private func dragOut(_ event: NSEvent) {
             guard let pressed else { return }
             if !shelf.selection.contains(pressed) { shelf.select(selectionBefore.union([pressed])) }
             let dragged = shelf.items.enumerated().filter { shelf.selection.contains($0.element) }.map { index, url in
-                let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+                let item = NSDraggingItem(pasteboardWriter: shelf.writer(for: url))
                 let x = CGFloat(index) * (ShelfTracker.tileWidth + ShelfTracker.spacing) + 20
                 item.setDraggingFrame(CGRect(x: x, y: 6, width: 48, height: 48), contents: shelf.dragImage(for: url))
                 return item
@@ -129,7 +194,8 @@ struct ShelfTracker: NSViewRepresentable {
                   userData data: UnsafeMutableRawPointer?) -> String {
             guard let index = ShelfTracker.index(at: point.x, count: shelf.items.count) else { return "" }
             let item = shelf.items[index]
-            return (item.isFileURL ? item.path : item.absoluteString) + "\nDrag down to take it out, or sideways to select more"
+            let description = shelf.texts[item].map { String($0.prefix(300)) } ?? (item.isFileURL ? item.path : item.absoluteString)
+            return description + "\nDouble-click to open. Drag down to take it out, or sideways to select more."
         }
     }
 }

@@ -100,6 +100,31 @@ private final class MirrorCapture: @unchecked Sendable {
     }
 }
 
+/// A round mirror on a stand, drawn to match the system icons beside it. SF Symbols has none.
+struct MirrorIcon: View {
+    var body: some View {
+        ZStack(alignment: .top) {
+            Circle().strokeBorder(lineWidth: 1.3).frame(width: 11.5, height: 11.5)
+            // Light catching the glass.
+            Path { path in
+                path.addArc(center: CGPoint(x: 5.75, y: 5.75), radius: 3.1,
+                            startAngle: .degrees(180), endAngle: .degrees(265), clockwise: false)
+            }
+            .stroke(style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+            // The stand and its base.
+            Path { path in
+                path.move(to: CGPoint(x: 5.75, y: 12.1))
+                path.addLine(to: CGPoint(x: 5.75, y: 14.4))
+                path.move(to: CGPoint(x: 2.6, y: 14.4))
+                path.addLine(to: CGPoint(x: 8.9, y: 14.4))
+            }
+            .stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+        }
+        .frame(width: 11.5, height: 15.1, alignment: .top)
+        .accessibilityHidden(true)
+    }
+}
+
 struct MirrorPane: View {
     @ObservedObject var mirror: IslandMirror
     let close: () -> Void
@@ -107,7 +132,7 @@ struct MirrorPane: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack {
-                Label("Mirror", systemImage: "camera")
+                Label { Text("Mirror") } icon: { MirrorIcon() }
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
                 Button(action: close) {

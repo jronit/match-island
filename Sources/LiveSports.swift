@@ -53,6 +53,7 @@ final class LiveSports: ObservableObject {
 
     private let defaults: UserDefaults
     private let preferencesKey = "sports.preferences.v1"
+    private let starsKey = "sports.starred"
     private var snapshots: [String: Snapshot] = [:]
     private var nextFetch: [String: Date] = [:]
     private var polling: Task<Void, Never>?
@@ -68,11 +69,33 @@ final class LiveSports: ObservableObject {
         self.defaults = defaults
         preferences = defaults.data(forKey: preferencesKey)
             .flatMap { try? JSONDecoder().decode(SportsPreferences.self, from: $0) } ?? .init()
+        starred = defaults.stringArray(forKey: starsKey) ?? []
         updateLiveGames(at: .now)
     }
 
-    var displayedGame: SportsGame? {
-        replayGame ?? liveGames.first
+    /// Games chosen for the compact island, first choice first. Kept on this Mac until they end.
+    @Published private(set) var starred: [SportsGame.ID]
+    static let starLimit = 2
+
+    /// Live games in the order the compact island should show them.
+    var barGames: [SportsGame] {
+        let chosen = starred.compactMap { id in liveGames.first { $0.id == id } }
+        return (replayGame.map { [$0] } ?? []) + chosen + liveGames.filter { !starred.contains($0.id) }
+    }
+
+    func isStarred(_ game: SportsGame) -> Bool { starred.contains(game.id) }
+
+    /// A star past the limit replaces the oldest one.
+    func toggleStar(_ game: SportsGame) {
+        var stars = starred.filter { id in liveGames.contains { $0.id == id } }
+        if let index = stars.firstIndex(of: game.id) { stars.remove(at: index) } else { stars.append(game.id) }
+        setStars(Array(stars.suffix(Self.starLimit)))
+    }
+
+    private func setStars(_ stars: [SportsGame.ID]) {
+        guard stars != starred else { return }
+        starred = stars
+        defaults.set(stars, forKey: starsKey)
     }
 
     var expandedGames: [SportsGame] {
@@ -124,6 +147,44 @@ final class LiveSports: ObservableObject {
     func stopFollowing(_ game: SportsGame) {
         var updated = preferences
         updated.stopFollowing(game)
+        save(updated)
+    }
+
+    private struct HiddenGame {
+        let game: SportsGame
+        let followedIndividually: Bool
+    }
+
+    @Published private var hidden: [HiddenGame] = []
+
+    /// Games closed from the island that could still be on.
+    var hiddenGames: [SportsGame] {
+        hidden.map(\.game).filter { game in
+            let latest = snapshots[game.league.id]?.games.first { $0.id == game.id } ?? game
+            return latest.isLive && game.startsAt.timeIntervalSinceNow > -5 * 3_600 && !preferences.includes(game)
+        }
+    }
+
+    /// Stops following a game from the island, where it can be brought back.
+    func hide(_ game: SportsGame) {
+        recentMoments[game.id] = nil
+        guard !game.isReplay else {
+            replay?.cancel()
+            replayGame = nil
+            return
+        }
+        hidden.removeAll { $0.game.id == game.id }
+        hidden.append(HiddenGame(game: game, followedIndividually: preferences.isFollowingIndividually(game)))
+        stopFollowing(game)
+    }
+
+    func showHiddenGames() {
+        var updated = preferences
+        let returning = Set(hiddenGames.map(\.id))
+        for item in hidden where returning.contains(item.game.id) {
+            if item.followedIndividually { updated.follow(item.game) } else { updated.stopSkipping(item.game) }
+        }
+        hidden = []
         save(updated)
     }
 
@@ -313,6 +374,8 @@ final class LiveSports: ObservableObject {
         let games = snapshots.values.filter { now.timeIntervalSince($0.fetchedAt) < 120 }
             .flatMap(\.games).filter { $0.isLive && preferences.includes($0) }.sorted(by: precedes)
         if liveGames != games { liveGames = games }
+        let ended = Set(snapshots.values.flatMap(\.games).filter { $0.state == "post" }.map(\.id))
+        setStars(starred.filter { !ended.contains($0) })
         let known = Dictionary(snapshots.values.flatMap(\.games).map { ($0.id, $0) },
                                uniquingKeysWith: { first, _ in first })
         let upcoming = preferences.individualGames.compactMap { id, followed -> SportsGame? in

@@ -4,6 +4,7 @@ import SwiftUI
 struct IslandSettings: View {
     @ObservedObject var sports: LiveSports
     @ObservedObject var calendar: MeetingCalendar
+    let clipboard: ClipboardHistory
     @ObservedObject var presentation: IslandPresentation
     let setVisibility: (Bool) -> Void
     let quit: () -> Void
@@ -39,7 +40,7 @@ struct IslandSettings: View {
             case .following:
                 FollowingPage(sports: sports, directory: directory, path: $presentation.followingPath)
             case .general:
-                GeneralPage(calendar: calendar, presentation: presentation,
+                GeneralPage(calendar: calendar, clipboard: clipboard, presentation: presentation,
                             setVisibility: setVisibility, quit: quit)
             case .alerts: ScoreAlertsPage(sports: sports)
             }
@@ -64,6 +65,7 @@ struct IslandSettings: View {
 
 private struct GeneralPage: View {
     @ObservedObject var calendar: MeetingCalendar
+    @ObservedObject var clipboard: ClipboardHistory
     @ObservedObject var presentation: IslandPresentation
     let setVisibility: (Bool) -> Void
     let quit: () -> Void
@@ -105,6 +107,10 @@ private struct GeneralPage: View {
                                action: calendar.connect)
                             .disabled(calendar.requestingAccess)
                     } label: { meetingLabel }
+                }
+                Toggle(isOn: Binding(get: { clipboard.enabled }, set: clipboard.setEnabled)) {
+                    Text("Clipboard History")
+                    Text("Keep your last \(ClipboardHistory.limit) copies in the Shelf until you quit. Skips anything marked private, such as passwords.")
                 }
             }
             Section {

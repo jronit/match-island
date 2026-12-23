@@ -50,6 +50,7 @@ final class MeetingCalendar: ObservableObject {
     /// Set once per meeting, a minute before it starts.
     @Published private(set) var alertingMeeting: UpcomingMeeting?
     @Published private(set) var joined: Set<String> = []
+    @Published private var hidden: [UpcomingMeeting] = []
 
     static let leadMinutes = 5
     static let alertLead: TimeInterval = 60
@@ -132,7 +133,7 @@ final class MeetingCalendar: ObservableObject {
             guard url != nil || !(event.attendees ?? []).isEmpty else { return nil }
             return UpcomingMeeting(id: event.calendarItemIdentifier, title: event.title?.isEmpty == false ? event.title : "Meeting",
                                    start: event.startDate, location: url == nil ? event.location : nil, joinURL: url)
-        }
+        }.filter { candidate in !hidden.contains { $0.key == candidate.key } }
         let next = candidates.min { lhs, rhs in
             // Keep Join handy briefly after start while still surfacing an imminent meeting.
             if (lhs.start >= now) != (rhs.start >= now) { return lhs.start >= now }
@@ -141,6 +142,21 @@ final class MeetingCalendar: ObservableObject {
         }
         if meeting != next { meeting = next }
         scheduleAlert()
+    }
+
+    /// Meetings closed from the island that would otherwise still show.
+    var hiddenMeetings: [UpcomingMeeting] { hidden.filter { $0.start.timeIntervalSinceNow > -5 * 60 } }
+
+    func hide(_ meeting: UpcomingMeeting) {
+        hidden.append(meeting)
+        if preview { self.meeting = nil }
+        refresh()
+    }
+
+    func showHiddenMeetings() {
+        if preview, meeting == nil { meeting = hidden.last }
+        hidden = []
+        refresh()
     }
 
     func join(_ meeting: UpcomingMeeting) {

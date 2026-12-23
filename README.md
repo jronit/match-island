@@ -15,17 +15,29 @@ Enable **Launch at Login** under **General** to start Match Island without a Set
 
 **Settings → Following** lists your live games, teams, and leagues, followed by everything you can browse. Search finds any team, league, or sport. Follow a league to get every live game from it, or follow a whole sport. Open a league to browse its games or switch to its **Teams** list. Following a team adds its games across ESPN-covered competitions, and clicking the team name shows its upcoming fixtures. Choose **Follow** on a single game to track just that matchup. **Settings → Games** shows live scores, upcoming fixtures, and finals by date, grouped by league. **Unfollow** on a game skips that matchup while keeping your team, league, and sport follows. Preferences are saved on this Mac. The island prioritizes individually followed games, then followed teams. Hover to see all followed live games together below Spotify. Long game lists scroll within the island.
 
+The small island shows Spotify on the left of the camera and your main game on the right, with room for one more thing, such as a timer or Claude, beside the game. When you follow several live games, point at one in the open island and click the ☆ to its left to choose it. The first star takes the main spot. A second star sits beside Spotify. When Spotify is closed, a second game shows on the left even without a star. Stars clear when the game ends.
+
+Click the pin in the top-right corner of the open island to keep it open when the pointer leaves. Click it again to let it close.
+
+Point at a game, meeting, agent, or command in the open island and click the × beside it to stop showing it. For a game, this unfollows just that matchup. Commands and agents keep running. **Show hidden** in the bottom row brings back anything that’s still going. An alert’s × only closes the alert.
+
 **Score Alerts** controls what expands the island. The default highlights soccer and hockey goals, football touchdowns or comparable scoring changes, and lead changes or ties in basketball and baseball. Choose **Every score change** or **Off** to adjust this. Score alerts show just the affected game and close after six seconds. Hover over the compact bar to open the full dashboard. While you're using the island, scores update without opening an alert. The latest scoring description stays on the live game’s card.
 
 The island opens by itself for a meeting one minute before it starts, a coding agent that needs you, a finished timer, a finished agent or command, or a score alert. It shows one at a time in that order; anything that has to wait appears next if it's still current. Keep the pointer on an alert to hold it open. When you open the dashboard, the most urgent item moves to the top and everything else keeps its usual order. An upcoming meeting also stays above Mirror. Meeting alerts show the meeting's title, including while you share your screen.
 
 Sports uses ESPN's public scoreboard and team directory. The initial catalog covers 12 leagues across soccer, basketball, football, baseball, and hockey. The app refreshes tracked leagues about every 15 seconds during followed live games and once a minute otherwise. Scoring alerts match ESPN’s play-by-play to the score so the cards can show who scored and how. The level of detail depends on what ESPN provides. **Replay Arsenal Goal** is still available to test the animation anytime.
 
-To use Spotify, play a track in the desktop app and allow the macOS Automation prompt. The compact island shows a play/pause button beside the album art. Hover for the full playback controls. Click the artwork or track name to open Spotify. If you initially deny access, enable Spotify for Match Island in System Settings → Privacy & Security → Automation and choose **Retry Spotify Access** from the Match Island menu.
+To use Spotify, play a track in the desktop app and allow the macOS Automation prompt. The compact island shows the album cover, small bars that move while music plays, and a play/pause button. The bars, progress, and the soft light behind the open player take their color from the cover. Hover for the full playback controls. Click the artwork or track name to open Spotify. If you initially deny access, enable Spotify for Match Island in System Settings → Privacy & Security → Automation and choose **Retry Spotify Access** from the Match Island menu.
 
 ## Shelf
 
-Drag files or links to the island to keep them on the Shelf, then drag them out wherever you need them. Click to select, Command-click to add or remove one, and Shift-click for a range. Drag sideways to select across, or drag down to take files out. Dragging a selected file takes the whole selection.
+Rest the pointer on the tray icon to peek at the Shelf. It closes when you move off it, unless you click something in it. Click the icon to keep the Shelf open, and again to close it. Drag files, links, or text to the island to keep them there, then drag them out wherever you need them. Click to select, Command-click to add or remove one, and Shift-click for a range. Drag sideways to select across, or drag down to take files out. Dragging a selected file takes the whole selection.
+
+Double-click an item to open it. Right-click for **Open**, **Show in Finder**, **Copy**, and **Remove from Shelf**.
+
+Use **Paste** to add text, links, files, or images from the clipboard. While the Shelf is open and the pointer is on the island, ⌘V pastes and ⌘C copies the selection. Hover over an item for a button that copies it, or the whole selection if it’s selected. Text drags out and copies as text.
+
+**Clipboard**, beside **Shelf**, shows your last 10 copies from any app, newest first. **Keep** puts one on the Shelf. It skips copies that apps mark as private, such as passwords, and copies made on another device. Copies are forgotten when you quit. Turn it off with **Clipboard History** in **General** settings.
 
 **Shrink**, **Convert**, and **Zip** work on the selection, or on everything that applies when nothing is selected. Each adds new files to the Shelf, selected and ready to drag out, and never changes the originals.
 
@@ -33,7 +45,7 @@ Drag files or links to the island to keep them on the Shelf, then drag them out 
 - **Convert** makes a full-size JPEG, PNG, or HEIC copy. New images don't keep details such as the photo's location.
 - **Zip** puts files and folders into one archive.
 
-The Shelf empties when you quit. New files are kept in `~/Library/Caches/Match Island` and removed at the first launch after two days, so drag out anything you want to keep.
+The Shelf is saved on this Mac and comes back when you reopen the app, including pasted text. New files, such as pasted images, are kept in `~/Library/Caches/Match Island`. Once they’re off the Shelf, they’re removed at the first launch after two days.
 
 ## Coding agents and commands
 
@@ -50,7 +62,7 @@ island run --title "Tests" npm test # the same, with a name; the exit code is pa
 island progress 40 "Uploading"      # show progress; 100 finishes it
 ```
 
-`island hooks claude` prints the hooks to merge into `~/.claude/settings.json`, and `island hooks codex` prints those for `~/.codex/hooks.json` (Codex asks you to trust new hooks). They expect `island` at `~/.local/bin/island` and do nothing if it's missing or the app is closed. The island then shows each session while it works, opens when one asks for permission or has a question, and shows a one-line summary when it finishes. **Open** brings its app forward and, in Terminal, selects the right tab after you allow Automation access.
+`island hooks claude` prints the hooks to merge into `~/.claude/settings.json`, and `island hooks codex` prints those for `~/.codex/hooks.json` (Codex asks you to trust new hooks). They expect `island` at `~/.local/bin/island` and do nothing if it's missing or the app is closed. The island then shows each session while it works, opens when one asks for permission or has a question, and shows a one-line summary when it finishes. Clicking it brings its app forward and, in Terminal, selects the right tab after you allow Automation access.
 
 Agents and `island run` don't open the island while their app is in front. Finished items clear after you've seen them in the dashboard, or a few seconds after you return to their app. The dashboard shows up to four jobs. Claude Code doesn't report when you approve a command, so “Needs you” can stay for a couple of seconds after you do. Messages travel over a private socket on this Mac and aren't saved.
 

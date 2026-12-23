@@ -38,41 +38,59 @@ struct JobRow: View {
     /// Nil when there is no app to go to.
     let open: (() -> Void)?
     var detailLines = 1
+    @State private var hovering = false
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        if let open {
+            Button(action: open) { card.contentShape(Rectangle()) }
+                .buttonStyle(CardStyle())
+                .onHover { hovering = $0 }
+                .accessibilityHint("Opens its app")
+        } else {
+            card
+        }
+    }
+
+    /// Brightens under the pointer to show that it can be clicked.
+    private var secondary: Color { hovering ? IslandStyle.text : IslandStyle.muted }
+
+    private var card: some View {
+        // Ticks just after each full second, so the count never skips.
+        TimelineView(.periodic(from: job.startedAt.addingTimeInterval(0.05), by: 1)) { context in
             HStack(spacing: 8) {
                 Image(systemName: job.icon)
-                    .foregroundStyle(IslandStyle.muted)
+                    .foregroundStyle(secondary)
                     .frame(width: 20)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         Text(job.title)
                             .font(.system(size: 13, weight: .semibold))
-                        Text(job.status(at: context.date))
+                        Text(job.status(at: context.date, seconds: true))
                             .font(.system(size: 13, weight: .medium)).monospacedDigit()
-                            .foregroundStyle(IslandStyle.muted)
+                            .foregroundStyle(job.state == .needsYou ? IslandStyle.text : secondary)
                             .fixedSize()
                     }
                     .lineLimit(1)
                     if let detail = job.detail {
                         Text(detail)
                             .font(.system(size: IslandPresentation.jobDetailSize))
-                            .foregroundStyle(IslandStyle.muted)
+                            .foregroundStyle(secondary)
                             .lineLimit(detailLines)
+                            .multilineTextAlignment(.leading)
                             .help(detail)
                     }
                 }
                 Spacer(minLength: 5)
-                if let open {
-                    Button("Open", action: open)
-                        .buttonStyle(UtilityButtonStyle(prominent: job.state == .needsYou))
-                        .accessibilityLabel("Open \(job.title)")
-                }
             }
             .frame(height: detailLines == 1 ? IslandPresentation.activityHeight
                    : IslandPresentation.jobAlertHeight(for: job.detail))
+        }
+    }
+
+    private struct CardStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
         }
     }
 }

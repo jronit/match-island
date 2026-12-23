@@ -46,9 +46,9 @@ struct Job: Identifiable, Equatable {
     }
 
     /// Shown beside the title.
-    func status(at now: Date) -> String {
+    func status(at now: Date, seconds: Bool = false) -> String {
         switch state {
-        case .working: progress.map { "\(Int($0 * 100))%" } ?? elapsed(at: now)
+        case .working: progress.map { "\(Int($0 * 100))%" } ?? elapsed(at: now, seconds: seconds)
         case .needsYou: "Needs you"
         case .done: source == .note ? "" : "Done"
         case .failed: "Failed"
@@ -63,10 +63,11 @@ struct Job: Identifiable, Equatable {
         }
     }
 
-    func elapsed(at now: Date) -> String {
+    func elapsed(at now: Date, seconds showsSeconds: Bool = false) -> String {
         let seconds = max(0, Int(now.timeIntervalSince(startedAt)))
         if seconds < 60 { return "\(seconds)s" }
-        return seconds < 3600 ? "\(seconds / 60)m" : "\(seconds / 3600)h \(seconds / 60 % 60)m"
+        let time = seconds < 3600 ? "\(seconds / 60)m" : "\(seconds / 3600)h \(seconds / 60 % 60)m"
+        return showsSeconds ? time + " \(seconds % 60)s" : time
     }
 
     func isUrgent(at now: Date) -> Bool {
@@ -77,6 +78,8 @@ struct Job: Identifiable, Equatable {
 @MainActor
 final class IslandJobs: ObservableObject {
     @Published private(set) var jobs: [Job] = []
+    /// Closed from the island. The commands and agents themselves keep running.
+    @Published private(set) var hiddenIDs: Set<Job.ID> = []
     /// A job that needs the user or has finished while they were in another app.
     let alerts = PassthroughSubject<Job, Never>()
 
@@ -89,15 +92,28 @@ final class IslandJobs: ObservableObject {
 
     /// Oldest first, so rows never trade places. Running jobs make way when there are too many.
     var visible: [Job] {
-        let extra = jobs.count - Self.visibleLimit
-        guard extra > 0 else { return jobs }
-        let hidden = Set(jobs.filter { $0.state == .working }.suffix(extra).map(\.id))
-        return Array(jobs.filter { !hidden.contains($0.id) }.suffix(Self.visibleLimit))
+        let shown = shown
+        let extra = shown.count - Self.visibleLimit
+        guard extra > 0 else { return shown }
+        let left = Set(shown.filter { $0.state == .working }.suffix(extra).map(\.id))
+        return Array(shown.filter { !left.contains($0.id) }.suffix(Self.visibleLimit))
     }
+
+    /// Everything that hasn't been hidden.
+    var shown: [Job] { jobs.filter { !hiddenIDs.contains($0.id) } }
+    var hiddenJobs: [Job] { jobs.filter { hiddenIDs.contains($0.id) } }
+
+    /// Stops showing a job, including anything it would alert about later. A finished job is simply cleared.
+    func hide(_ job: Job) {
+        if job.finished { jobs.removeAll { $0.id == job.id } } else { hiddenIDs.insert(job.id) }
+    }
+
+    func showHiddenJobs() { hiddenIDs = [] }
 
     /// The job the compact bar stands for.
     var foremost: Job? {
-        jobs.first { $0.state == .needsYou } ?? jobs.last { $0.finished } ?? jobs.first
+        let shown = shown
+        return shown.first { $0.state == .needsYou } ?? shown.last { $0.finished } ?? shown.first
     }
 
     // MARK: Messages
@@ -107,6 +123,7 @@ final class IslandJobs: ObservableObject {
         let index = jobs.firstIndex { $0.id == message.id }
         if message.event == .ended {
             if let index { jobs.remove(at: index) }
+            hiddenIDs.remove(message.id)
             return
         }
         // Nothing is known about this job, so there is nothing to resolve.
@@ -155,6 +172,12 @@ final class IslandJobs: ObservableObject {
         case .ended: break
         }
 
+        // A hidden job leaves quietly. An agent stays hidden if its session goes on to something else.
+        if job.finished, hiddenIDs.contains(job.id) {
+            if let index { jobs.remove(at: index) }
+            if !job.isAgent { hiddenIDs.remove(job.id) }
+            return
+        }
         if let index { jobs[index] = job } else { jobs.append(job) }
         startTicking()
         let asked = job.state == .needsYou && job.requests != previous.requests
@@ -175,7 +198,7 @@ final class IslandJobs: ObservableObject {
             try? await Task.sleep(for: .seconds(1))
             guard let self, let current = self.jobs.first(where: { $0.id == job.id }),
                   current.state == job.state, current.requests == job.requests,
-                  !self.isInFront(current) else { return }
+                  !self.hiddenIDs.contains(job.id), !self.isInFront(current) else { return }
             self.alerts.send(current)
         }
     }

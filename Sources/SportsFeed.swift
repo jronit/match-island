@@ -164,6 +164,11 @@ struct SportsPreferences: Codable, Equatable {
         gameFollows = choices.followed.isEmpty && choices.skipped.isEmpty ? nil : choices
     }
 
+    /// Undoes `stopFollowing` for a game that a followed team, league, or sport brings in.
+    mutating func stopSkipping(_ game: SportsGame) {
+        gameFollows?.skipped.remove(game.id)
+    }
+
     private func followsAutomatically(_ game: SportsGame) -> Bool {
         sports.contains(game.league.sport) || leagues.contains(game.league.id) || followsTeam(in: game)
     }

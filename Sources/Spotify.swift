@@ -37,6 +37,7 @@ enum PlaybackCommand: String {
 final class Spotify: ObservableObject {
     @Published private(set) var track: Track?
     @Published private(set) var artwork: NSImage?
+    @Published private(set) var light: AlbumLight?
     @Published private(set) var permissionDenied = false
     private(set) var preview = false
 
@@ -204,13 +205,24 @@ final class Spotify: ObservableObject {
         track = newTrack
         guard previousArtwork != newTrack?.artworkURL else { return }
         artworkTask?.cancel()
-        artwork = nil
-        guard let url = newTrack?.artworkURL, url.scheme == "https" else { return }
-        artworkTask = Task {
-            guard let (data, response) = try? await URLSession.shared.data(from: url),
-                  !Task.isCancelled, track?.artworkURL == url,
-                  (response as? HTTPURLResponse)?.statusCode == 200 else { return }
-            artwork = NSImage(data: data)
+        guard let url = newTrack?.artworkURL, url.scheme == "https" else {
+            (artwork, light) = (nil, nil)
+            return
         }
+        // The last cover stays until the next one is ready, so they fade into each other.
+        artworkTask = Task {
+            let loaded = await Self.load(url)
+            guard !Task.isCancelled, track?.artworkURL == url else { return }
+            // Without a new cover, showing the last one would be wrong.
+            artwork = loaded.map { NSImage(cgImage: $0.cover, size: NSSize(width: $0.cover.width, height: $0.cover.height)) }
+            light = loaded?.light
+        }
+    }
+
+    nonisolated private static func load(_ url: URL) async -> (cover: CGImage, light: AlbumLight?)? {
+        guard let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let cover = NSBitmapImageRep(data: data)?.cgImage else { return nil }
+        return (cover, AlbumLight(cover: cover))
     }
 }
