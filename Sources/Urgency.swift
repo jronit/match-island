@@ -90,6 +90,20 @@ final class AlertCenter: ObservableObject {
     private var closesAt: Date?
     private var remaining: TimeInterval = 0
 
+    /// Do Not Disturb holds these back. They wait like any other, so what's still current shows when it ends.
+    var muted: Set<IslandAlert.Kind> = [] {
+        didSet {
+            guard muted != oldValue else { return }
+            if let current, isMuted(current) { finish() } else { advance() }
+        }
+    }
+
+    private func isMuted(_ alert: IslandAlert) -> Bool {
+        // A replay was just asked for.
+        if case .goal(let moment) = alert, moment.game.isReplay { return false }
+        return muted.contains(alert.kind)
+    }
+
     /// The pointer is on a compact control, so nothing should open beneath it.
     var controlsInUse = false {
         didSet { if controlsInUse != oldValue { advance() } }
@@ -191,7 +205,7 @@ final class AlertCenter: ObservableObject {
         guard current == nil, !dashboardOpen, !controlsInUse else { return }
         let now = Date()
         waiting.removeAll { !$0.alert.isCurrent(arrived: $0.arrived, now: now) }
-        guard let next = waiting.min(by: {
+        guard let next = waiting.filter({ !isMuted($0.alert) }).min(by: {
             ($0.alert.kind.rawValue, $0.arrived) < ($1.alert.kind.rawValue, $1.arrived)
         }) else { return }
         waiting.removeAll { $0.alert.id == next.alert.id }

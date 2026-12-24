@@ -68,6 +68,8 @@ The compact bar puts playback controls to the left of the camera and a live scor
   <a href="docs/images/organize.jpg"><img src="docs/images/organize.jpg" width="850" alt="A pinned dashboard with close buttons, then the hidden list with a Restore button for a running job"></a>
 </p>
 
+Click the **moon** beside the pin for **Do Not Disturb**: for an hour, until morning, or until you turn it off. Nothing opens by itself except timers and meetings, and a small moon in the bar shows it’s on. When it ends, you see only what still matters. To hold meetings back too, turn off **Settings → Meetings → Open During Do Not Disturb**.
+
 Hiding a game skips that matchup only. Hiding a command leaves it running. Closing an alert dismisses just that alert.
 
 <details>

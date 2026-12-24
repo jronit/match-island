@@ -41,7 +41,8 @@ def visible(*names):
 
 edit("App.swift", lambda text: text[:text.index("\n@main") + 1])
 games = suite == "GameTests"
-place = "matchisland.harness.gam" if games else "matchisland.harness.isl"
+# The suites run side by side, so each has its own settings.
+place = f"matchisland.harness.{suite}"
 for path in folder.glob("*.swift"):
     if path.stem != suite:
         text = path.read_text()

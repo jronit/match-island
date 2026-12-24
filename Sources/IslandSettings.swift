@@ -4,6 +4,7 @@ import SwiftUI
 struct IslandSettings: View {
     @ObservedObject var sports: LiveSports
     @ObservedObject var calendar: MeetingCalendar
+    let quiet: DoNotDisturb
     let clipboard: ClipboardHistory
     let keys: SystemKeys
     let glances: SystemGlances
@@ -45,7 +46,7 @@ struct IslandSettings: View {
             case .general:
                 GeneralPage(clipboard: clipboard, keys: keys, glances: glances, presentation: presentation,
                             setVisibility: setVisibility, quit: quit)
-            case .meetings: MeetingsPage(calendar: calendar)
+            case .meetings: MeetingsPage(calendar: calendar, quiet: quiet)
             case .alerts: ScoreAlertsPage(sports: sports)
             }
         }
@@ -165,6 +166,7 @@ private struct GeneralPage: View {
 
 private struct MeetingsPage: View {
     @ObservedObject var calendar: MeetingCalendar
+    @ObservedObject var quiet: DoNotDisturb
 
     private var accounts: [(name: String, calendars: [MeetingCalendar.Source])] {
         Dictionary(grouping: calendar.sources, by: \.account).map { ($0.key, $0.value) }.sorted { $0.name < $1.name }
@@ -195,6 +197,10 @@ private struct MeetingsPage: View {
                     Toggle(isOn: Binding(get: { calendar.includesSolo }, set: calendar.setIncludesSolo)) {
                         Text("Count Down to Every Event")
                         Text("Include events with no link or guests, such as appointments. They’re always in today’s schedule.")
+                    }
+                    Toggle(isOn: Binding(get: { quiet.allowsMeetings }, set: quiet.setAllowsMeetings)) {
+                        Text("Open During Do Not Disturb")
+                        Text("Turn on Do Not Disturb with the moon in the open island. Timers always come through.")
                     }
                     Picker(selection: Binding(get: { calendar.opensGoogle }, set: calendar.setOpensGoogle)) {
                         Text("Calendar App").tag(false)

@@ -93,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private let mirror = IslandMirror()
     private let alerts = AlertCenter()
+    private let quiet = DoNotDisturb()
     private let glances = SystemGlances()
     private let keys = SystemKeys()
     private lazy var devices = DeviceMonitor { [weak self] status in
@@ -239,6 +240,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func connectAlerts() {
+        alerts.muted = quiet.muted
+        quiet.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in
+                guard let self else { return }
+                self.alerts.muted = self.quiet.muted
+                self.syncPanel()
+            }
+            .store(in: &subscriptions)
+
         sports.alerts
             .sink { [weak self] in self?.alert(.goal($0)) }
             .store(in: &subscriptions)
@@ -410,7 +421,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.toolbarStyle = .unified
             window.appearance = NSAppearance(named: .darkAqua)
             let host = NSHostingView(rootView: IslandSettings(
-                sports: sports, calendar: calendar, clipboard: clipboard, keys: keys, glances: glances, presentation: presentation,
+                sports: sports, calendar: calendar, quiet: quiet, clipboard: clipboard, keys: keys, glances: glances, presentation: presentation,
                 setVisibility: { [weak self] visible in self?.setVisibility(visible) },
                 quit: { NSApp.terminate(nil) }
             ))
@@ -459,7 +470,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let host = IslandHost(rootView: IslandView(
             spotify: spotify, sports: sports, calendar: calendar, timers: timers, jobs: jobs,
-            shelf: shelf, clipboard: clipboard, mirror: mirror, alerts: alerts, glances: glances, devices: devices, presentation: presentation,
+            shelf: shelf, clipboard: clipboard, mirror: mirror, alerts: alerts, quiet: quiet, glances: glances, devices: devices, presentation: presentation,
             openSettings: { [weak self] in self?.showSettings() },
             openSports: { [weak self] in self?.showSports() },
             openGame: { [weak self] game, page in self?.showGame(game, page: page) },
@@ -503,6 +514,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             togglePowerOptions: { [weak self] in
                 self?.presentation.powerOptionsOpen.toggle()
                 self?.syncPanel()
+            },
+            toggleQuiet: { [weak self] in
+                guard let self else { return }
+                if self.quiet.isOn { return self.quiet.turnOff() }
+                // The menu reaches past the island, which stays open until it closes.
+                self.presentation.menuOpen = true
+                self.quiet.showMenu()
+                self.presentation.menuOpen = false
             },
             toggleHidden: { [weak self] in
                 self?.animateContents { app in
@@ -691,7 +710,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         alerts.controlsInUse = layout.mode == .compact && (overMusic || overTimer)
         alerts.held = layout.mode == .alert && !resting && layout.frame.contains(pointer)
-        guard !dashboardOpenedByAccessibility, !presentation.shelfReceiving, !openShelf.menuOpen,
+        guard !dashboardOpenedByAccessibility, !presentation.shelfReceiving, !openShelf.menuOpen, !presentation.menuOpen,
               presentation.utility != .mirror else { return }
         closeShelfPeek(pointer: pointer, now: now)
         // Allows time to come down to the dashboard from beside it.
@@ -873,7 +892,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let items = compactItems
         // A level or device borrows the right side, or the music's side of an alert.
         let glance = glances.showing
-        let trailing = glance.map { [$0] } ?? items.trailing
+        // The moon goes on the outside, so the rest keeps its place beside the camera.
+        let usual = items.trailing + (quiet.isOn ? [.quiet] : [])
+        let trailing = glance.map { [$0] } ?? usual
         // A score or level can tighten up to clear the menu bar icon; nothing else can.
         let reserved = trailing.reduce(IslandPresentation.width(of: trailing)) { $0 - ($1.isFlexible ? 21 : 0) }
         let leadingWing: CGFloat
@@ -882,7 +903,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             leadingWing = IslandPresentation.wingWidth(items.leading, margin: 20)
             // Never narrower than usual, so a busy bar holds still.
             trailingWing = max(IslandPresentation.wingWidth(trailing, margin: 14),
-                               IslandPresentation.wingWidth(items.trailing, margin: 14))
+                               IslandPresentation.wingWidth(usual, margin: 14))
         } else {
             // Alerts carry one message, so the bar's score and badges step aside and both wings match.
             let panelWidth = mode == .dashboard ? IslandPresentation.dashboardWidth : IslandPresentation.alertWidth

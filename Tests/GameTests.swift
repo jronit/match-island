@@ -126,7 +126,7 @@ import SwiftUI
         if page == "table" { d.sports.preferences.teams = [FollowedTeam(g.home.team, in: g.league)]; d.presentation.settingsSection = .following; d.presentation.followingPath = [.league(g.league)] }
         let win = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: w, height: h), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         win.appearance = NSAppearance(named: .darkAqua); win.toolbarStyle = .unified
-        let host = NSHostingView(rootView: IslandSettings(sports: d.sports, calendar: d.calendar, clipboard: d.clipboard, keys: d.keys, glances: d.glances, presentation: d.presentation, setVisibility: { _ in }, quit: {}))
+        let host = NSHostingView(rootView: IslandSettings(sports: d.sports, calendar: d.calendar, quiet: d.quiet, clipboard: d.clipboard, keys: d.keys, glances: d.glances, presentation: d.presentation, setVisibility: { _ in }, quit: {}))
         host.sceneBridgingOptions = [.title, .toolbars]; win.contentView = host; win.setContentSize(NSSize(width: w, height: h)); win.orderFrontRegardless()
         try? await Task.sleep(for: .seconds(4))
         let v = win.contentView!.superview!; let r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: r)

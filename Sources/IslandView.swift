@@ -85,6 +85,8 @@ final class IslandPresentation: ObservableObject {
     @Published var pinned = false
     /// A time is being typed, so the island holds still and has the keyboard.
     @Published var isTyping = false
+    /// The Do Not Disturb menu is open, so the island stays with it.
+    @Published var menuOpen = false
     /// The list of closed things is open beneath the controls.
     @Published var hiddenOpen = false
     /// The Shelf was opened by hovering, so it closes when the pointer moves off it.
@@ -170,6 +172,8 @@ enum CompactItem: Hashable {
     case music, game(SportsGame.ID), job, meeting, timer(paused: Bool)
     /// Shown for a moment in place of the right side.
     case level, device(wide: Bool)
+    /// Do Not Disturb is on.
+    case quiet
 
     static let endButtonWidth: CGFloat = 24
 
@@ -196,6 +200,7 @@ enum CompactItem: Hashable {
         case .job: 94
         case .meeting: 78
         case .level: 104
+        case .quiet: 14
         case .device(let wide): wide ? 94 : 62
         case .timer(let paused): 62 + (paused ? Self.endButtonWidth : 0)
         }
@@ -212,6 +217,7 @@ struct IslandView: View {
     let clipboard: ClipboardHistory
     @ObservedObject var mirror: IslandMirror
     @ObservedObject var alerts: AlertCenter
+    @ObservedObject var quiet: DoNotDisturb
     @ObservedObject var glances: SystemGlances
     @ObservedObject var devices: DeviceMonitor
     @ObservedObject var presentation: IslandPresentation
@@ -228,6 +234,7 @@ struct IslandView: View {
     let toggleEvent: (String) -> Void
     let setCatchUpGame: (SportsGame.ID?) -> Void
     let togglePowerOptions: () -> Void
+    let toggleQuiet: () -> Void
     let toggleHidden: () -> Void
     let dismissAlert: () -> Void
     let endTimer: () -> Void
@@ -310,8 +317,15 @@ struct IslandView: View {
                     Spacer()
                     // Mirror already stays open until it's closed.
                     if presentation.utility != .mirror {
-                        PinButton(pinned: $presentation.pinned)
-                            .frame(width: 26, height: 26)
+                        HStack(spacing: 0) {
+                            CornerButton(icon: "moon", isOn: quiet.isOn, label: "Do Not Disturb",
+                                         help: quiet.isOn ? "\(quiet.summary). Click to turn it off." : quiet.summary,
+                                         action: toggleQuiet)
+                                .frame(width: 26, height: 26)
+                            CornerButton(icon: "pin", isOn: presentation.pinned, label: "Keep open",
+                                         help: presentation.pinned ? "Unpin" : "Keep open") { presentation.pinned.toggle() }
+                                .frame(width: 26, height: 26)
+                        }
                             // Lines up with the last button in the bottom row, clear of the menu bar icon.
                             .padding(.trailing, layout.scoreEdgeInset + 10)
                     }
@@ -454,6 +468,11 @@ struct IslandView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(game.matchup), \(game.score)")
             }
+        case .quiet:
+            Image(systemName: "moon.fill")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(IslandStyle.muted)
+                .accessibilityLabel(quiet.summary)
         case .level:
             // Keeps the line clear of the bar's rounded corner.
             LevelGauge(level: glances.level).padding(.trailing, compactMode ? 9 : 0)
@@ -1190,23 +1209,28 @@ private struct StarButton: View {
     }
 }
 
-private struct PinButton: View {
-    @Binding var pinned: Bool
+/// A switch in the top corner that fills in while it's on.
+private struct CornerButton: View {
+    let icon: String
+    let isOn: Bool
+    let label: String
+    let help: String
+    let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
-        Button { pinned.toggle() } label: {
-            Image(systemName: pinned ? "pin.fill" : "pin")
+        Button(action: action) {
+            Image(systemName: isOn ? "\(icon).fill" : icon)
                 .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(pinned || hovering ? IslandStyle.text : IslandStyle.faint)
+                .foregroundStyle(isOn || hovering ? IslandStyle.text : IslandStyle.faint)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .accessibilityLabel("Keep open")
-        .accessibilityAddTraits(pinned ? .isSelected : [])
-        .help(pinned ? "Unpin" : "Keep open")
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .help(help)
     }
 }
 

@@ -20,6 +20,16 @@ import SwiftUI
       c.add(.goal(goal("1"))); c.held = true; c.add(.goal(goal("2"))); await wait(31)
       ok(c.current?.id == IslandAlert.goal(goal("1")).id, "held alert stays open"); c.held = false; await wait(1)
       ok(c.current != nil, "released alert doesn't vanish at once"); await wait(6); ok(c.current == nil, "goal expires after 30s waiting") }
+    let hush = Task { @MainActor in let store = UserDefaults(suiteName: "matchisland.harness.quiet")!; store.removePersistentDomain(forName: "matchisland.harness.quiet")
+      let q = DoNotDisturb(defaults: store); ok(q.muted.isEmpty, "off to begin with"); q.turnOn(.hour); ok(!q.muted.contains(.timer) && !q.muted.contains(.meeting) && q.muted.contains(.goal) && q.muted.contains(.request), "timers and meetings come through")
+      ok(DoNotDisturb(defaults: store).until == q.until, "survives a relaunch"); q.setAllowsMeetings(false); ok(q.muted.contains(.meeting) && q.muted.contains(.ending) && !q.muted.contains(.timer), "meetings can be held back"); ok(!DoNotDisturb(defaults: store).allowsMeetings, "and that's remembered")
+      store.set(Date.now.addingTimeInterval(-5), forKey: "quiet.until"); ok(!DoNotDisturb(defaults: store).isOn, "one that ended while closed is off"); store.set(Date.now.addingTimeInterval(1), forKey: "quiet.until"); let short = DoNotDisturb(defaults: store); ok(short.isOn, "still on"); await wait(1.5); ok(!short.isOn, "ends on time")
+      var cal = Calendar(identifier: .gregorian); cal.timeZone = .gmt; func at(_ h: Int) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: h))! }
+      ok(DoNotDisturb.Length.morning.end(from: at(22), calendar: cal) == at(31) && DoNotDisturb.Length.morning.end(from: at(1), calendar: cal) == at(7), "morning is the next 7 AM")
+      let c = AlertCenter(); c.muted = q.muted; var ask = Job(id: "dnd", source: .claude, title: "t", startedAt: .now, updatedAt: .now); ask.requests = [.init(subagent: nil, text: "q", askedAt: .now)]
+      c.add(.job(ask)); c.add(.meeting(meet(50))); ok(c.current == nil, "nothing opens"); c.add(.timer(done)); ok(c.current?.kind == .timer, "a timer does"); c.dismiss(); ok(c.current == nil, "the rest keeps waiting")
+      c.muted = []; ok(c.current?.kind == .meeting, "what still matters shows afterward"); c.dismiss(); ok(c.current?.kind == .request, "one at a time"); c.muted = q.muted; ok(c.current == nil, "turning it on closes an open alert")
+      let g = AlertCenter(); g.muted = q.muted; g.add(.goal(goal("old"))); await wait(31); g.muted = []; ok(g.current == nil, "an old score doesn't") }
     let dash = Task { @MainActor in let c = AlertCenter()
       c.add(.goal(goal("1"))); c.add(.timer(done)); c.dashboardChanged(open: true, showing: all); ok(c.current == nil, "dashboard replaces alert")
       c.add(.meeting(meet(50))); c.dashboardChanged(open: false, showing: []); ok(c.current == nil, "seen alerts don't repeat")
@@ -83,7 +93,7 @@ import SwiftUI
       j.clearFinished(); ok(j.jobs.isEmpty, "seen jobs clear"); let big = String(repeating: "y", count: 3_000_000); await hook("PostToolBatch", "\"tool_calls\":[\"\(big)\"]"); ok(s() != nil, "large hook input"); j.jobs = []
       let c = AlertCenter(); var a = Job(id: "z", source: .claude, title: "t", startedAt: .now, updatedAt: .now); a.requests = [.init(subagent: nil, text: "q", askedAt: .now)]; c.add(.goal(goal("1"))); c.add(.timer(done)); c.add(.job(a)); await wait(7.0); ok(c.current?.kind == .request, "request goes before timer"); c.refresh([]); ok(c.current?.kind == .timer, "answered request closes")
       unlink(sock); p = await cli(["hi"]); ok(p.terminationStatus == 1, "message reports when the app is closed"); p = await cli(["hook", "claude"], "{\"session_id\":\"s\",\"hook_event_name\":\"Stop\"}"); ok(p.terminationStatus == 0, "hooks stay quiet when it is") }
-    Task { @MainActor in await order.value; await hold.value; await dash.value; await jobsT.value; await live.value; print("failures:", fails); exit(Int32(fails)) }
+    Task { @MainActor in await hush.value; await order.value; await hold.value; await dash.value; await jobsT.value; await live.value; print("failures:", fails); exit(Int32(fails)) }
     app.run()
   }
 }
