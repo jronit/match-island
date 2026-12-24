@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Combine
 import ServiceManagement
 import SwiftUI
@@ -114,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pointerMovedAt: TimeInterval = 0
     private var takeKeyboard: (IslandPanel) -> Void = { $0.makeKey() }
     private var pointerWantsDashboard = false
+    private var clickMonitors: [Any] = []
     private var dashboardOpen = false
     private var dashboardOpenedByAccessibility = false
     private var pointerLocation: () -> CGPoint = { NSEvent.mouseLocation }
@@ -516,12 +518,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.syncPanel()
             },
             toggleQuiet: { [weak self] in
-                guard let self else { return }
-                if self.quiet.isOn { return self.quiet.turnOff() }
-                // The menu reaches past the island, which stays open until it closes.
-                self.presentation.menuOpen = true
-                self.quiet.showMenu()
-                self.presentation.menuOpen = false
+                self?.animateContents { app in
+                    if app.quiet.isOn { app.quiet.turnOff() } else { app.presentation.quietSetupOpen.toggle() }
+                    app.syncPanel()
+                }
+            },
+            startQuiet: { [weak self] length in
+                self?.animateContents { app in
+                    app.quiet.turnOn(length)
+                    app.presentation.quietSetupOpen = false
+                    app.syncPanel()
+                }
             },
             toggleHidden: { [weak self] in
                 self?.animateContents { app in
@@ -585,6 +592,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presentation.powerOptionsOpen = false
         presentation.hiddenOpen = false
         presentation.timerSetupOpen = false
+        presentation.quietSetupOpen = false
         setTyping(false)
         presentation.catchUpGameID = nil
         presentation.utility = nil
@@ -593,6 +601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presentation.pinned = false
         presentation.shelfReceiving = false
         mirror.close()
+        stopWatchingForClicksAway()
         previousDashboardFrame = nil
     }
 
@@ -609,7 +618,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setUtility(_ tool: IslandPresentation.Utility?) {
         guard presentation.utility != tool else { return }
-        if presentation.utility == .mirror { mirror.close() }
+        if presentation.utility == .mirror {
+            mirror.close()
+            stopWatchingForClicksAway()
+        }
         presentation.utility = tool
         if tool != .agenda {
             presentation.openEvent = nil
@@ -617,8 +629,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         leftShelfAt = nil
         if tool != .shelf { presentation.shelfPeeking = false }
-        if tool == .mirror { mirror.open() }
+        if tool == .mirror {
+            presentation.quietSetupOpen = false
+            mirror.open()
+            watchForClicksAway()
+        }
         syncPanel()
+    }
+
+    /// Seeing clicks in other apps needs no permission. The second monitor covers the app's own windows.
+    private func watchForClicksAway() {
+        stopWatchingForClicksAway()
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        clickMonitors = [
+            NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] _ in
+                MainActor.assumeIsolated { self?.clickedAway() }
+            },
+            NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
+                MainActor.assumeIsolated { self?.clickedAway() }
+                return event
+            }
+        ].compactMap { $0 }
+    }
+
+    private func stopWatchingForClicksAway() {
+        clickMonitors.forEach(NSEvent.removeMonitor)
+        clickMonitors = []
+    }
+
+    /// Closes Mirror after a click outside the island, along with the island unless it's pinned.
+    /// The first time, that click can be the answer to macOS asking about the camera.
+    private func clickedAway(undecided: Bool = AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined) {
+        guard presentation.utility == .mirror, !undecided,
+              !presentation.layout.frame.insetBy(dx: -5, dy: -5).contains(pointerLocation()) else { return }
+        if presentation.pinned {
+            animateContents { $0.setUtility(nil) }
+        } else {
+            setDashboardExpanded(false)
+        }
     }
 
     private func updateShelfDrag(_ active: Bool) {
@@ -710,7 +758,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         alerts.controlsInUse = layout.mode == .compact && (overMusic || overTimer)
         alerts.held = layout.mode == .alert && !resting && layout.frame.contains(pointer)
-        guard !dashboardOpenedByAccessibility, !presentation.shelfReceiving, !openShelf.menuOpen, !presentation.menuOpen,
+        guard !dashboardOpenedByAccessibility, !presentation.shelfReceiving, !openShelf.menuOpen,
               presentation.utility != .mirror else { return }
         closeShelfPeek(pointer: pointer, now: now)
         // Allows time to come down to the dashboard from beside it.
@@ -847,14 +895,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Up to two items on each side, the more important one next to the camera. Spotify comes first on the left
-    /// and the main game first on the right. The left covers the front app's menus, so with Spotify there,
-    /// a second game joins it only if it's starred.
+    /// and the main game first on the right. A second game goes on the left.
     private var compactItems: (leading: [CompactItem], trailing: [CompactItem]) {
         let games = sports.barGames
         let main = games.first.map { [CompactItem.game($0.id)] } ?? []
         let others = otherItems
         if spotify.track != nil {
-            let second = games.dropFirst().first.flatMap { sports.isStarred($0) ? [CompactItem.game($0.id)] : nil } ?? []
+            let second = games.dropFirst().prefix(1).map { CompactItem.game($0.id) }
             return (second + [.music], main + others.prefix(2 - main.count))
         }
         if games.count > 1 { return ([.game(games[1].id)], main + others.prefix(1)) }
@@ -982,6 +1029,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             + (calendarHeight == 0 ? 0 : calendarHeight + spacing)
             + (jobs.shown.isEmpty ? 0 : IslandPresentation.jobsHeight(jobs.visible.count) + spacing)
             + (timerHeight == 0 ? 0 : timerHeight + spacing)
+            + presentation.quietSetupSpace
             + (hasBatteries ? BatteryStrip.height + spacing : 0)
             + (presentation.utility == .shelf ? IslandPresentation.shelfHeight + spacing : 0)
             + (games.isEmpty ? (sports.nextGame == nil ? 0 : IslandPresentation.nextGameHeight + spacing) : spacing)

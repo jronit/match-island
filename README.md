@@ -68,7 +68,7 @@ The compact bar puts playback controls to the left of the camera and a live scor
   <a href="docs/images/organize.jpg"><img src="docs/images/organize.jpg" width="850" alt="A pinned dashboard with close buttons, then the hidden list with a Restore button for a running job"></a>
 </p>
 
-Click the **moon** beside the pin for **Do Not Disturb**: for an hour, until morning, or until you turn it off. Nothing opens by itself except timers and meetings, and a small moon in the bar shows it’s on. When it ends, you see only what still matters. To hold meetings back too, turn off **Settings → Meetings → Open During Do Not Disturb**.
+Click the **moon** beside the pin for **Do Not Disturb**, then choose an hour, until morning, or until you turn it off. Nothing opens by itself except timers and meetings, and a small moon in the bar shows it’s on. When it ends, you see only what still matters. To hold meetings back too, turn off **Settings → Meetings → Open During Do Not Disturb**.
 
 Hiding a game skips that matchup only. Hiding a command leaves it running. Closing an alert dismisses just that alert.
 
@@ -96,7 +96,7 @@ Match Island covers the Premier League, La Liga, Bundesliga, Serie A, Ligue 1, C
 
 ### Choose the score beside the camera
 
-When several games are live, hover over a game and click its **☆**. The first star gets the main spot. A second can sit beside Spotify. A third replaces the oldest star. Stars clear when the game ends.
+When several games you follow are live, the bar shows two, one on each side of the camera. Those have a **★**. Click it to take a game off the bar, or hover over another game and click its **☆** to show that one. The first star gets the main spot, to the right of the camera, and the second goes on the left. A third replaces the oldest star. Stars clear when the game ends.
 
 <p align="center">
   <a href="docs/images/favorites.jpg"><img src="docs/images/favorites.jpg" width="520" alt="A star beside Thunder versus Pistons selects that game for the compact bar"></a>
@@ -124,6 +124,8 @@ Click a score alert or a game row to open the match. Here, Harry Maguire’s 84t
 ### See who played
 
 In soccer, open **Lineups** to see both teams in formation, with substitutions and the bench below. For basketball, football, baseball and hockey, **Box Score** breaks down each player’s performance. Click either screenshot to see the full table or formation.
+
+**Play by Play** lists every play, newest first, and keeps up while the game is live.
 
 <p align="center">
   <a href="docs/images/lineups.png"><img src="docs/images/lineups.png" width="49%" alt="Liverpool’s 4-2-3-1 facing Manchester United’s 3-4-2-1 with goals and substitutions marked"></a>
@@ -307,7 +309,7 @@ Hover for a device name. Click **×** to hide the rings until devices reconnect 
 
 ## Mirror
 
-Click the round mirror beside the Shelf to check your camera before a call. Allow Camera access the first time. The upcoming meeting stays above the preview so you can join from the same place. Close Mirror with **×** to stop the camera.
+Click the round mirror beside the Shelf to check your camera before a call. Allow Camera access the first time. The upcoming meeting stays above the preview so you can join from the same place. Click anywhere outside the island, or **×**, to close Mirror and stop the camera.
 
 <p align="center">
   <a href="docs/images/mirror.jpg"><img src="docs/images/mirror.jpg" width="450" alt="Mirror’s camera permission screen with an upcoming Zoom meeting above it"></a>

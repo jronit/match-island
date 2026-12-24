@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import Combine
 
 /// Keeps the island from opening itself. The bar goes on as usual.
@@ -9,9 +9,9 @@ final class DoNotDisturb: ObservableObject {
 
         var title: String {
             switch self {
-            case .hour: "For 1 Hour"
-            case .morning: "Until Morning"
-            case .open: "Until I Turn It Off"
+            case .hour: "1 hour"
+            case .morning: "Until morning"
+            case .open: "Until I turn it off"
             }
         }
 
@@ -79,26 +79,5 @@ final class DoNotDisturb: ObservableObject {
         }
         RunLoop.main.add(timer, forMode: .common)
         ending = timer
-    }
-
-    /// Opens at the pointer, and returns once something is chosen or it's closed.
-    func showMenu() {
-        let menu = menu()
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-    }
-
-    func menu() -> NSMenu {
-        let menu = NSMenu()
-        menu.addItem(.sectionHeader(title: "Do Not Disturb"))
-        for length in Length.allCases {
-            let item = menu.addItem(withTitle: length.title, action: #selector(choose), keyEquivalent: "")
-            item.target = self
-            item.representedObject = length
-        }
-        return menu
-    }
-
-    @objc private func choose(_ item: NSMenuItem) {
-        if let length = item.representedObject as? Length { turnOn(length) }
     }
 }

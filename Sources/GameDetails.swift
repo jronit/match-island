@@ -129,6 +129,8 @@ struct GameDetails: Sendable {
     let scoring: [ScoredPlay]
     let leaders: [Comparison]
     let stats: [Comparison]
+    /// Newest first.
+    let plays: [MatchPlay]
     let venue: String?
     let attendance: Int?
     let channels: [String]
@@ -166,6 +168,7 @@ extension GameDetails {
             leaders: sport == .basketball ? leaders(home.box, away.box) : [],
             stats: started ? comparisons(home: teams.first { $0.homeAway == "home" }?.values ?? [:],
                                          away: teams.first { $0.homeAway == "away" }?.values ?? [:], sport: sport) : [],
+            plays: started ? MatchPlay.all(in: data, for: updated) : [],
             venue: summary.gameInfo?.venue?.fullName, attendance: summary.gameInfo?.attendance.flatMap { $0 > 0 ? $0 : nil },
             channels: (summary.broadcasts ?? []).compactMap { $0.media?.shortName }
         )

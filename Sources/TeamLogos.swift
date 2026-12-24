@@ -15,6 +15,11 @@ final class TeamLogos {
     private var pending: [String: Task<URL?, Never>] = [:]
     private var missing: Set<String> = []
 
+    /// The logo if it's already loaded, so a new row in a list shows it right away.
+    func loaded(_ team: SportsTeam) -> NSImage? {
+        team.league.flatMap { images["\($0.id)-\(team.id)"] }
+    }
+
     /// The saved logo, fetched the first time. Nil if the team has no higher-resolution logo.
     func image(for team: SportsTeam) async -> NSImage? {
         guard let league = team.league else { return nil }

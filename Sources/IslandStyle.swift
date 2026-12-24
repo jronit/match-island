@@ -27,7 +27,7 @@ struct TeamMark: View {
 
     var body: some View {
         Group {
-            if let sharp {
+            if let sharp = sharp ?? TeamLogos.shared.loaded(team) {
                 // Drawn at the full frame. A fractional inset would put the edges between screen pixels and blur them.
                 Image(nsImage: sharp).resizable().interpolation(.high).scaledToFit()
             } else {

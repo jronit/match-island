@@ -10,13 +10,14 @@ struct GamePage: View {
     @State private var page: Page
 
     enum Page: Hashable {
-        case summary, lineups, box, stats
+        case summary, lineups, box, plays, stats
 
         var title: String {
             switch self {
             case .summary: "Summary"
             case .lineups: "Lineups"
             case .box: "Box Score"
+            case .plays: "Play by Play"
             case .stats: "Team Stats"
             }
         }
@@ -38,6 +39,7 @@ struct GamePage: View {
         var pages: [Page] = [.summary]
         if details.home.lineup != nil || details.away.lineup != nil { pages.append(.lineups) }
         if !details.home.box.isEmpty || !details.away.box.isEmpty { pages.append(.box) }
+        if !details.plays.isEmpty { pages.append(.plays) }
         if !details.stats.isEmpty { pages.append(.stats) }
         return pages
     }
@@ -68,7 +70,8 @@ struct GamePage: View {
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationTitle(game.league.name)
-        .task(id: retry) { await refresh() }
+        // Opening the play by play gets the latest right away, then checks more often.
+        .task(id: [retry, page == .plays ? 1 : 0]) { await refresh() }
     }
 
     @ViewBuilder private var content: some View {
@@ -80,6 +83,7 @@ struct GamePage: View {
                 case .box:
                     BoxSection(team: match.home.team, tables: details.home.box)
                     BoxSection(team: match.away.team, tables: details.away.box)
+                case .plays: PlaySections(plays: details.plays, game: match)
                 case .stats:
                     Section {
                         VStack(spacing: 14) { ForEach(details.stats) { ComparisonRow(stat: $0) } }
@@ -97,6 +101,7 @@ struct GamePage: View {
 
     private func refresh() async {
         failed = false
+        if details?.game.state == "post" { return }
         while !Task.isCancelled {
             do {
                 let latest = try await sports.feed.details(for: game)
@@ -109,7 +114,7 @@ struct GamePage: View {
                 if failed { return }
             }
             if details?.game.state == "post" { return }
-            try? await Task.sleep(for: .seconds(match.isLive ? 20 : 120))
+            try? await Task.sleep(for: .seconds(match.isLive ? (page == .plays ? 10 : 20) : 120))
         }
     }
 }
@@ -350,6 +355,84 @@ private struct ScoringRow: View {
             }
             .monospacedDigit()
         }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: Play by play
+
+/// Newest first, by quarter, half, or inning. Rows match the scoring list on the summary.
+private struct PlaySections: View {
+    let plays: [MatchPlay]
+    let game: SportsGame
+    @State private var limit = 60
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct Part: Identifiable {
+        let id: String
+        var plays: [MatchPlay]
+    }
+
+    private var parts: [Part] {
+        plays.prefix(limit).reduce(into: []) { parts, play in
+            if parts.last?.id == play.period {
+                parts[parts.count - 1].plays.append(play)
+            } else {
+                parts.append(Part(id: play.period, plays: [play]))
+            }
+        }
+    }
+
+    var body: some View {
+        ForEach(parts) { part in
+            Section(part.id) {
+                VStack(spacing: 13) { ForEach(part.plays) { PlayRow(play: $0, game: game) } }
+                    .padding(.vertical, 6)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: part.plays.first?.id)
+            }
+        }
+        if plays.count > limit {
+            Section {
+                Button("Show Earlier Plays") { limit += 100 }.frame(maxWidth: .infinity)
+            }
+        }
+    }
+}
+
+private struct PlayRow: View {
+    let play: MatchPlay
+    let game: SportsGame
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            // Lines about neither team keep the same indent.
+            Color.clear.frame(width: 18, height: 18).overlay {
+                if let isHome = play.isHome { TeamMark(team: isHome ? game.home.team : game.away.team, size: 18) }
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(play.text)
+                    .fontWeight(play.score == nil ? .regular : .semibold)
+                    .foregroundStyle(play.isHome == nil ? .secondary : .primary)
+                if let detail = play.detail {
+                    Text(detail).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 12)
+            VStack(alignment: .trailing, spacing: 1) {
+                if let score = play.score {
+                    HStack(spacing: 0) {
+                        Text("\(score.home)").foregroundStyle(score.homeScored ? .primary : .secondary)
+                        Text("–").foregroundStyle(.secondary)
+                        Text("\(score.away)").foregroundStyle(score.homeScored ? .secondary : .primary)
+                    }
+                    .fontWeight(.semibold)
+                }
+                if !play.time.isEmpty { Text(play.time).font(.system(size: 11)).foregroundStyle(.secondary) }
+            }
+            .monospacedDigit()
+        }
+        .transition(.opacity)
         .accessibilityElement(children: .combine)
     }
 }

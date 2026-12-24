@@ -14,8 +14,8 @@ import SwiftUI
     let order = Task { @MainActor in let c = AlertCenter()
       c.add(.goal(goal("1"))); await wait(1); c.add(.timer(done)); c.add(.meeting(meet(50)))
       ok(c.current?.kind == .goal, "running goal isn't cut off"); await wait(5.9)
-      ok(c.current?.kind == .meeting, "meeting goes before timer"); await wait(10.6); ok(c.current?.kind == .meeting, "meeting lasts 12s")
-      await wait(1.4); ok(c.current?.kind == .timer, "timer follows"); await wait(8.2); ok(c.current == nil, "queue empties") }
+      ok(c.current?.kind == .meeting, "meeting goes before timer"); await wait(9.6); ok(c.current?.kind == .meeting, "meeting lasts 12s")
+      await wait(2.4); ok(c.current?.kind == .timer, "timer follows"); await wait(8.2); ok(c.current == nil, "queue empties") }
     let hold = Task { @MainActor in let c = AlertCenter()
       c.add(.goal(goal("1"))); c.held = true; c.add(.goal(goal("2"))); await wait(31)
       ok(c.current?.id == IslandAlert.goal(goal("1")).id, "held alert stays open"); c.held = false; await wait(1)

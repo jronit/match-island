@@ -85,8 +85,10 @@ final class IslandPresentation: ObservableObject {
     @Published var pinned = false
     /// A time is being typed, so the island holds still and has the keyboard.
     @Published var isTyping = false
-    /// The Do Not Disturb menu is open, so the island stays with it.
-    @Published var menuOpen = false
+    /// The choices for how long Do Not Disturb lasts are open, right under the moon.
+    @Published var quietSetupOpen = false
+    /// How far down that row moves everything else.
+    var quietSetupSpace: CGFloat { quietSetupOpen ? Self.quietSetupHeight + Self.sectionSpacing : 0 }
     /// The list of closed things is open beneath the controls.
     @Published var hiddenOpen = false
     /// The Shelf was opened by hovering, so it closes when the pointer moves off it.
@@ -123,6 +125,7 @@ final class IslandPresentation: ObservableObject {
     static let bottomPadding: CGFloat = 14
     static let activityHeight: CGFloat = 36
     static let timerSetupHeight: CGFloat = 60
+    static let quietSetupHeight: CGFloat = 28
     static let shelfHeight: CGFloat = 108
     static let mirrorHeight: CGFloat = 270
     static let gameHeight: CGFloat = 42
@@ -235,6 +238,7 @@ struct IslandView: View {
     let setCatchUpGame: (SportsGame.ID?) -> Void
     let togglePowerOptions: () -> Void
     let toggleQuiet: () -> Void
+    let startQuiet: (DoNotDisturb.Length) -> Void
     let toggleHidden: () -> Void
     let dismissAlert: () -> Void
     let endTimer: () -> Void
@@ -319,7 +323,7 @@ struct IslandView: View {
                     if presentation.utility != .mirror {
                         // Directly above the last two buttons in the bottom row.
                         HStack(spacing: 4) {
-                            CornerButton(icon: "moon", isOn: quiet.isOn, label: "Do Not Disturb",
+                            CornerButton(icon: "moon", isOn: quiet.isOn, isOpen: presentation.quietSetupOpen, label: "Do Not Disturb",
                                          help: quiet.isOn ? "\(quiet.summary). Click to turn it off." : quiet.summary,
                                          action: toggleQuiet)
                                 .frame(width: 30, height: 26)
@@ -353,9 +357,13 @@ struct IslandView: View {
                     }
                 case .dashboard:
                     VStack(spacing: IslandPresentation.sectionSpacing) {
+                        if presentation.quietSetupOpen {
+                            QuietSetup(start: startQuiet).transition(.opacity)
+                        }
                         ForEach(sections, id: \.self) { section in
                             sectionContent(section)
-                                .modifier(SectionRule(visible: section != sections.first && section != .mirror))
+                                .modifier(SectionRule(visible: (section != sections.first || presentation.quietSetupOpen)
+                                    && section != .mirror))
                         }
                         controls
                         if presentation.hiddenOpen, presentation.utility != .mirror, !hiddenItems.isEmpty {
@@ -406,7 +414,7 @@ struct IslandView: View {
                 .opacity(spotify.track?.playing == true ? 0.62 : 0.28)
                 // Centers the light on the cover.
                 .offset(x: IslandPresentation.contentInset + IslandPresentation.musicHeight / 2 - 64,
-                        y: layout.barHeight + (IslandPresentation.musicHeight - AlbumGlow.size.height) / 2)
+                        y: layout.barHeight + presentation.quietSetupSpace + (IslandPresentation.musicHeight - AlbumGlow.size.height) / 2)
                 .transition(.opacity)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.5), value: spotify.track?.playing)
         }
@@ -755,7 +763,7 @@ struct IslandView: View {
             .modifier(Closable(label: game.isReplay ? "Close this replay" : "Stop following this game",
                                rowHeight: IslandPresentation.gameHeight, hoverChanged: { hovering in
                 gameHovered(game, hovering)
-            }, starred: game.isLive && !game.isReplay && sports.liveGames.count > 1 ? sports.isStarred(game) : nil,
+            }, starred: game.isLive && !game.isReplay ? sports.isStarred(game) : nil,
                toggleStar: { sports.toggleStar(game) }) { sports.hide(game) })
     }
 
@@ -1205,7 +1213,25 @@ private struct StarButton: View {
         .onHover { hovering = $0 }
         .accessibilityLabel("Show in the small island")
         .accessibilityAddTraits(starred ? .isSelected : [])
-        .help(starred ? "Remove star" : "Show in the small island")
+        .help(starred ? "Remove from the small island" : "Show in the small island")
+    }
+}
+
+/// How long to stay quiet. The buttons end under the moon that opened them.
+private struct QuietSetup: View {
+    let start: (DoNotDisturb.Length) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Do Not Disturb").fixedSize()
+            Spacer(minLength: 0)
+            ForEach(DoNotDisturb.Length.allCases, id: \.self) { length in
+                Button(length.title) { start(length) }.fixedSize()
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .buttonStyle(UtilityButtonStyle())
+        .frame(height: IslandPresentation.quietSetupHeight)
     }
 }
 
@@ -1213,6 +1239,7 @@ private struct StarButton: View {
 private struct CornerButton: View {
     let icon: String
     let isOn: Bool
+    var isOpen = false
     let label: String
     let help: String
     let action: () -> Void
@@ -1222,7 +1249,7 @@ private struct CornerButton: View {
         Button(action: action) {
             Image(systemName: isOn ? "\(icon).fill" : icon)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isOn || hovering ? IslandStyle.text : IslandStyle.faint)
+                .foregroundStyle(isOn || isOpen || hovering ? IslandStyle.text : IslandStyle.faint)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }

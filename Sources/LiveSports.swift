@@ -59,6 +59,8 @@ final class LiveSports: ObservableObject {
     private let defaults: UserDefaults
     private let preferencesKey = "sports.preferences.v1"
     private let starsKey = "sports.starred"
+    private let unstarredKey = "sports.unstarred"
+    private let passedOverKey = "sports.passedOver"
     private var snapshots: [String: Snapshot] = [:]
     private var nextFetch: [String: Date] = [:]
     private var polling: Task<Void, Never>?
@@ -75,6 +77,8 @@ final class LiveSports: ObservableObject {
         preferences = defaults.data(forKey: preferencesKey)
             .flatMap { try? JSONDecoder().decode(SportsPreferences.self, from: $0) } ?? .init()
         starred = defaults.stringArray(forKey: starsKey) ?? []
+        unstarred = defaults.stringArray(forKey: unstarredKey) ?? []
+        passedOver = defaults.stringArray(forKey: passedOverKey) ?? []
         updateLiveGames(at: .now)
         upcoming.$next.assign(to: &$nextGame)
         upcoming.$closed.assign(to: &$closedNext)
@@ -87,27 +91,42 @@ final class LiveSports: ObservableObject {
 
     /// Games chosen for the compact island, first choice first. Kept on this Mac until they end.
     @Published private(set) var starred: [SportsGame.ID]
+    /// Games whose star was removed. They stay off the compact island until they're starred again.
+    @Published private(set) var unstarred: [SportsGame.ID]
+    /// Games that were waiting when a star was removed. They don't take its place, unless another game ends.
+    @Published private(set) var passedOver: [SportsGame.ID]
     static let starLimit = 2
 
-    /// Live games in the order the compact island should show them.
-    var barGames: [SportsGame] {
+    /// The live games with a star: the chosen ones, then the first of the rest while there's room.
+    private var starredGames: [SportsGame] {
         let chosen = starred.compactMap { id in liveGames.first { $0.id == id } }
-        return (replayGame.map { [$0] } ?? []) + chosen + liveGames.filter { !starred.contains($0.id) }
+        let others = liveGames.filter { !starred.contains($0.id) && !unstarred.contains($0.id) && !passedOver.contains($0.id) }
+        return chosen + others.prefix(max(0, Self.starLimit - chosen.count))
     }
 
-    func isStarred(_ game: SportsGame) -> Bool { starred.contains(game.id) }
+    /// Live games in the order the compact island should show them.
+    var barGames: [SportsGame] { (replayGame.map { [$0] } ?? []) + starredGames }
+
+    func isStarred(_ game: SportsGame) -> Bool { starredGames.contains { $0.id == game.id } }
 
     /// A star past the limit replaces the oldest one.
     func toggleStar(_ game: SportsGame) {
-        var stars = starred.filter { id in liveGames.contains { $0.id == id } }
-        if let index = stars.firstIndex(of: game.id) { stars.remove(at: index) } else { stars.append(game.id) }
-        setStars(Array(stars.suffix(Self.starLimit)))
+        let stars = starredGames.map(\.id)
+        if stars.contains(game.id) {
+            setStars(stars.filter { $0 != game.id }, unstarred: unstarred + [game.id],
+                     passedOver: liveGames.map(\.id).filter { !stars.contains($0) })
+        } else {
+            setStars(Array((stars + [game.id]).suffix(Self.starLimit)), unstarred: unstarred.filter { $0 != game.id },
+                     passedOver: passedOver.filter { $0 != game.id })
+        }
     }
 
-    private func setStars(_ stars: [SportsGame.ID]) {
-        guard stars != starred else { return }
-        starred = stars
-        defaults.set(stars, forKey: starsKey)
+    private func setStars(_ stars: [SportsGame.ID], unstarred removed: [SportsGame.ID], passedOver waiting: [SportsGame.ID]) {
+        // Ending clears these, but a game can also drop out of the feed unfinished.
+        let removed = Array(removed.suffix(30))
+        if stars != starred { starred = stars; defaults.set(stars, forKey: starsKey) }
+        if removed != unstarred { unstarred = removed; defaults.set(removed, forKey: unstarredKey) }
+        if waiting != passedOver { passedOver = waiting; defaults.set(waiting, forKey: passedOverKey) }
     }
 
     var expandedGames: [SportsGame] {
@@ -408,9 +427,11 @@ final class LiveSports: ObservableObject {
     private func updateLiveGames(at now: Date) {
         let games = snapshots.values.filter { now.timeIntervalSince($0.fetchedAt) < 120 }
             .flatMap(\.games).filter { $0.isLive && preferences.includes($0) }.sorted(by: precedes)
+        let wasLive = Set(liveGames.map(\.id))
         if liveGames != games { liveGames = games }
         let ended = Set(snapshots.values.flatMap(\.games).filter { $0.state == "post" }.map(\.id))
-        setStars(starred.filter { !ended.contains($0) })
+        setStars(starred.filter { !ended.contains($0) }, unstarred: unstarred.filter { !ended.contains($0) },
+                 passedOver: wasLive.isDisjoint(with: ended) ? passedOver.filter { !ended.contains($0) } : [])
         let known = Dictionary(snapshots.values.flatMap(\.games).map { ($0.id, $0) },
                                uniquingKeysWith: { first, _ in first })
         let upcoming = preferences.individualGames.compactMap { id, followed -> SportsGame? in
