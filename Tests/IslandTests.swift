@@ -57,9 +57,9 @@ import SwiftUI
       for y in stride(from: 18, through: 34, by: 4) where !d.jobs.hiddenJobs.isEmpty { await click(w, CGPoint(x: f.width - IslandPresentation.contentInset - 18, y: CGFloat(y))) }
       ok(!d.presentation.hiddenOpen, "restoring the last one closes the list")
       ok(d.jobs.shown.count == 1, "clicking Restore brings it back")
-      (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1)); let pin = CGPoint(x: f.width - d.presentation.layout.scoreEdgeInset - 23, y: f.height - bar / 2)
+      (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1)); let pin = CGPoint(x: f.width - IslandPresentation.contentInset - 8, y: f.height - bar / 2)
       await click(w, pin); ok(d.presentation.pinned, "clicking the pin turns it on"); await click(w, pin); ok(!d.presentation.pinned, "clicking again turns it off")
-      let moon = CGPoint(x: pin.x - 26, y: pin.y); await click(w, moon); ok(d.quiet.isOn && !d.presentation.pinned, "clicking the moon turns on Do Not Disturb"); ok(d.panelLayout(for: .compact)!.trailing.last == .quiet, "the bar shows it on the outside"); await click(w, moon); ok(!d.quiet.isOn && d.panelLayout(for: .compact)!.trailing.last != .quiet, "and again turns it off")
+      let moon = CGPoint(x: pin.x - 34, y: pin.y); await click(w, moon); ok(d.quiet.isOn && !d.presentation.pinned, "clicking the moon turns on Do Not Disturb"); ok(d.panelLayout(for: .compact)!.trailing.last == .quiet, "the bar shows it on the outside"); await click(w, moon); ok(!d.quiet.isOn && d.panelLayout(for: .compact)!.trailing.last != .quiet, "and again turns it off")
       do { let m = d.quiet.menu(); ok(m.items.count == 4, "three lengths to choose from"); m.performActionForItem(at: 1); ok(abs((d.quiet.until ?? .distantPast).timeIntervalSinceNow - 3600) < 5, "the menu's hour lasts an hour"); d.quiet.turnOff() }
       d.alerts.current = .job(d.jobs.jobs[0]); (w, f) = window(.alert); try? await Task.sleep(for: .seconds(1))
       let x = d.presentation.layout.alertCloseFrame; await click(w, CGPoint(x: x.midX - f.minX, y: x.midY - f.minY)); ok(dismissed == 1, "the alert's x is inside the area that keeps the dashboard closed")

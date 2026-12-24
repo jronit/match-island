@@ -808,6 +808,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if mode != previousLayout.mode {
                 pointerChangedAt = ProcessInfo.processInfo.systemUptime
                 if mode == .dashboard {
+                    // The app's menu bar icon is beneath the corner buttons, and shouldn't take their clicks.
+                    panel.orderFrontRegardless()
                     calendar.sync(after: 10)
                     devices.refresh(after: 20)
                 }

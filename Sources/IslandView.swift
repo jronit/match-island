@@ -317,17 +317,17 @@ struct IslandView: View {
                     Spacer()
                     // Mirror already stays open until it's closed.
                     if presentation.utility != .mirror {
-                        HStack(spacing: 0) {
+                        // Directly above the last two buttons in the bottom row.
+                        HStack(spacing: 4) {
                             CornerButton(icon: "moon", isOn: quiet.isOn, label: "Do Not Disturb",
                                          help: quiet.isOn ? "\(quiet.summary). Click to turn it off." : quiet.summary,
                                          action: toggleQuiet)
-                                .frame(width: 26, height: 26)
+                                .frame(width: 30, height: 26)
                             CornerButton(icon: "pin", isOn: presentation.pinned, label: "Keep open",
                                          help: presentation.pinned ? "Unpin" : "Keep open") { presentation.pinned.toggle() }
-                                .frame(width: 26, height: 26)
+                                .frame(width: 30, height: 26)
                         }
-                            // Lines up with the last button in the bottom row, clear of the menu bar icon.
-                            .padding(.trailing, layout.scoreEdgeInset + 10)
+                        .padding(.trailing, IslandPresentation.contentInset - 7)
                     }
                 }
                 .frame(height: layout.barHeight)
@@ -1221,7 +1221,7 @@ private struct CornerButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: isOn ? "\(icon).fill" : icon)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(isOn || hovering ? IslandStyle.text : IslandStyle.faint)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
