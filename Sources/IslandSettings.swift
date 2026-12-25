@@ -105,6 +105,12 @@ private struct GeneralPage: View {
                 if let loginError { Text(loginError).foregroundStyle(.red) }
             }
             Section {
+                Toggle(isOn: Binding(get: { presentation.scoresOnRight }, set: { presentation.scoresOnRight = $0 })) {
+                    Text("Scores on the Right")
+                    Text("Keep live scores right of the camera, beside agents and timers. Playing Spotify still moves them there.")
+                }
+            }
+            Section {
                 Toggle(isOn: Binding(get: { clipboard.enabled }, set: clipboard.setEnabled)) {
                     Text("Clipboard History")
                     Text("Keep your last \(ClipboardHistory.limit) copies in the Shelf until you quit. Skips anything marked private, such as passwords.")

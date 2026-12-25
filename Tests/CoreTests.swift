@@ -66,22 +66,24 @@ import SwiftUI
         let i = Pipe(); p.standardInput = i; p.standardError = Pipe(); try! p.run(); if let input { i.fileHandleForWriting.write(Data(input.utf8)) }; try? i.fileHandleForWriting.close()
         if done { while p.isRunning { await wait(0.01) }; await wait(0.05) }; return p }
       func hook(_ e: String, _ x: String = "", src: String = "claude") async { _ = await cli(["hook", src], "{\"session_id\":\"s\",\"cwd\":\"/x/website\",\"hook_event_name\":\"\(e)\"\(x.isEmpty ? "" : ","+x)}") }
+      // A permission request waits on the notch for an answer, so the test doesn't wait for the hook to exit.
+      func ask(_ e: String, _ x: String = "", src: String = "claude") async { _ = await cli(["hook", src], "{\"session_id\":\"s\",\"cwd\":\"/x/website\",\"hook_event_name\":\"\(e)\"\(x.isEmpty ? "" : ","+x)}", done: false); await wait(0.3) }
       await hook("UserPromptSubmit", "\"prompt\":\"<pasted_content id=1>\\nFix the login bug\""); let id = "claude:s"
       @MainActor func s() -> Job? { j.jobs.first { $0.id == id } }
       ok(s()?.state == .working && s()?.title == "website" && s()?.task == "Fix the login bug", "prompt starts a job"); ok(s()?.pid == getpid(), "finds the agent process")
-      await hook("PermissionRequest", "\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"npm test\"}"); ok(s()?.detail == "Claude wants to run npm test" && sent.isEmpty, "asks, after a moment")
+      await ask("PermissionRequest", "\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"npm test\"}"); ok(s()?.detail == "Claude wants to run npm test" && sent.isEmpty, "asks, after a moment")
       await hook("Notification", "\"notification_type\":\"permission_prompt\""); ok(s()?.detail == "Claude wants to run npm test", "general notice keeps the detail")
       await wait(1.2); ok(sent.count == 1 && sent.last?.state == .needsYou, "alerts once");
-      await hook("PermissionRequest", "\"agent_id\":\"sub\",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"/a/App.swift\"}"); await hook("PostToolBatch", "\"agent_id\":\"other\""); ok(s()?.requests.count == 2, "another subagent doesn't clear requests")
+      await ask("PermissionRequest", "\"agent_id\":\"sub\",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"/a/App.swift\"}"); await hook("PostToolBatch", "\"agent_id\":\"other\""); ok(s()?.requests.count == 2, "another subagent doesn't clear requests")
       await hook("PostToolBatch"); ok(s()?.detail == "Claude wants to edit App.swift", "each request clears separately"); await hook("SubagentStop", "\"agent_id\":\"sub\""); ok(s()?.state == .working, "back to working"); await wait(1.2)
-      let n = sent.count; await hook("PermissionRequest", "\"tool_name\":\"Read\",\"tool_input\":{}"); await hook("PostToolBatch"); await wait(1.2); ok(sent.count == n, "settled at once, no alert")
+      let n = sent.count; await ask("PermissionRequest", "\"tool_name\":\"Read\",\"tool_input\":{}"); await hook("PostToolBatch"); await wait(1.2); ok(sent.count == n, "settled at once, no alert")
       await hook("Stop", "\"last_assistant_message\":\"x\",\"background_tasks\":[{\"type\":\"subagent\"}]"); ok(s()?.state == .working, "waits for subagents")
       await hook("Stop", "\"last_assistant_message\":\"## All **fixed**.\\nMore\",\"background_tasks\":[{\"type\":\"shell\"}]"); ok(s()?.state == .done && s()?.result == "All fixed.", "done, with a plain summary"); await wait(1.2); ok(sent.count == n+1 && sent.last?.state == .done, "done alerts")
       await hook("SessionEnd", "\"reason\":\"other\""); ok(s() != nil, "result outlives a scripted run"); await hook("PostToolBatch"); ok(s()?.state == .working, "carrying on reopens it")
       j.frontmostApp = { "test.app" }; await hook("Stop"); await wait(1.2); ok(sent.count == n+1, "quiet while its app is in front"); j.jobs[0].updatedAt = Date().addingTimeInterval(-9); j.tidy(); ok(s() == nil, "then clears itself"); j.frontmostApp = { nil }
-      await hook("UserPromptSubmit"); await hook("Interrupt"); ok(s() == nil, "interrupt removes it"); await hook("PermissionRequest", "\"tool_name\":\"apply_patch\"", src: "codex"); ok(j.jobs.first?.detail == "Codex wants to edit files", "Codex works"); j.jobs = []
+      await hook("UserPromptSubmit"); await hook("Interrupt"); ok(s() == nil, "interrupt removes it"); await ask("PermissionRequest", "\"tool_name\":\"apply_patch\"", src: "codex"); ok(j.jobs.first?.detail == "Codex wants to edit files", "Codex works"); j.jobs = []
       // approval of a long command
-      await hook("PermissionRequest", "\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sleep 9\"}"); await wait(0.1); let sh = Process(); sh.executableURL = URL(fileURLWithPath: "/bin/zsh"); sh.arguments = ["-c", "sleep 9; true"]; try! sh.run(); await wait(1.8)
+      await ask("PermissionRequest", "\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sleep 9\"}"); await wait(0.1); let sh = Process(); sh.executableURL = URL(fileURLWithPath: "/bin/zsh"); sh.arguments = ["-c", "sleep 9; true"]; try! sh.run(); await wait(1.8)
       j.tidy(); ok(s()?.state == .needsYou, "a new shell alone doesn't count"); j.frontmostApp = { "test.app" }; j.tidy(); ok(s()?.state == .working, "approved long command stops asking"); sh.terminate(); j.frontmostApp = { nil }; j.jobs = []
       var p = await cli(["run", "--title", "Build", "sh", "-c", "sleep 0.5; exit 3"], done: false); await wait(0.3); ok(j.jobs.first?.state == .working && j.jobs.first?.title == "Build", "run shows while working"); while p.isRunning { await wait(0.05) }; await wait(0.05)
       ok(p.terminationStatus == 3 && j.jobs.first?.state == .failed && j.jobs.first?.result?.hasPrefix("Exited with code 3") == true, "run passes on the exit code"); j.jobs = []

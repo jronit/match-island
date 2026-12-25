@@ -77,14 +77,14 @@ import SwiftUI
       @MainActor func expect(_ e: String, _ n: String) { ok(slots() == e, n + " (" + slots() + ")") }
       @MainActor func set(_ music: Bool, _ g: [SportsGame], job js: [Job] = [], timer: Bool = false, meet: Bool = false) { d.spotify.track = music ? t : nil; d.sports.liveGames = g; d.jobs.jobs = js; d.timers.session = timer ? .init(kind: .focus, deadline: Date().addingTimeInterval(600), pausedSeconds: 0) : nil; d.calendar.meeting = meet ? m : nil }
       let run = job("r", .command); var ask = job("q"); ask.requests = [.init(subagent: nil, text: "q", askedAt: .now)]
-      set(false, []); expect(" | ", "nothing"); set(true, []); expect("music | ", "Spotify alone"); set(true, [a]); expect("music | g1", "Spotify and a game")
-      set(true, [a, b], job: [run]); expect("g2 music | g1 job", "a second game goes on the left")
-      d.sports.starred = [a.id, b.id]; expect("g2 music | g1 job", "two stars keep their order"); d.sports.starred = [b.id]; expect("g1 music | g2 job", "a chosen game takes the main spot"); d.sports.unstarred = [a.id]; expect("music | g2 job", "one without a star isn't shown"); d.sports.unstarred = []; d.sports.starred = [b.id, a.id]; expect("g1 music | g2 job", "first star is the main one"); d.sports.starred = []
-      set(false, [a, b, x3]); expect("g2 | g1", "two games without Spotify"); set(false, [a]); expect(" | g1", "one game"); set(false, [a], timer: true); expect("g1 | timer", "a game and a timer")
-      set(false, [], timer: true, meet: true); expect("timer | meeting", "no games"); set(true, [], job: [run], timer: true, meet: true); expect("music | meeting timer", "no game leaves room for two")
-      set(true, [a], job: [run], timer: true); expect("music | g1 timer", "a timer goes before a running command"); set(true, [a], job: [ask], timer: true, meet: true); expect("music | g1 job", "Claude's question goes first")
+      set(false, []); expect(" | ", "nothing"); set(true, []); expect("music | ", "Spotify alone"); set(true, [a]); expect("music | g1", "Spotify and a game: the score moves right")
+      set(true, [a, b], job: [run]); expect("music | g1 g2", "with Spotify, scores fill the right")
+      d.sports.starred = [a.id, b.id]; expect("music | g1 g2", "two stars keep their order"); d.sports.starred = [b.id]; expect("music | g2 g1", "a chosen game takes the main spot"); d.sports.unstarred = [a.id]; expect("music | g2 job", "one without a star isn't shown"); d.sports.unstarred = []; d.sports.starred = [b.id, a.id]; expect("music | g2 g1", "first star is the main one"); d.sports.starred = []
+      set(false, [a, b, x3]); expect("g2 g1 | ", "two games without Spotify"); set(false, [a]); expect("g1 | ", "one game"); set(false, [a], timer: true); expect("g1 | timer", "a game and a timer")
+      set(false, [], timer: true, meet: true); expect(" | meeting timer", "no games: scores left, everything else right"); set(true, [], job: [run], timer: true, meet: true); expect("music | meeting timer", "no game leaves room for two")
+      set(true, [a], job: [run], timer: true); expect("music | g1 timer", "a timer goes before a running command"); set(true, [a], job: [ask], timer: true, meet: true); expect("music | job g1", "Claude's question goes first, ahead of the score while Spotify plays"); set(true, [a, b], job: [ask]); expect("music | job g1", "with two games, a question still gets a place on the bar"); d.presentation.scoresOnRight = true; set(false, [a]); expect(" | g1", "the setting moves a score to the right"); set(false, [a], job: [run]); expect(" | g1 job", "with the setting, a score and a command share the right"); set(true, [a]); expect("music | g1", "Spotify still takes the left with the setting"); d.presentation.scoresOnRight = false; set(false, [a]); expect("g1 | ", "and it goes back to the left")
       // widest
-      d.sports.starred = [a.id, b.id]; set(true, [a, b, x3], job: [run]); var l = d.panelLayout(for: .compact)!; ok(l.leadingWing <= 232 && l.trailingWing <= 232 && abs(l.leadingWing - l.trailingWing) < 10, "at its widest it's nearly even (\(Int(l.leadingWing)), \(Int(l.trailingWing)))"); d.sports.starred = []
+      d.sports.starred = [a.id, b.id]; set(true, [a, b, x3], job: [run]); var l = d.panelLayout(for: .compact)!; ok(l.leadingWing <= 232 && l.trailingWing <= 260, "at its widest it still fits (\(Int(l.leadingWing)), \(Int(l.trailingWing)))"); d.sports.starred = []
       // stars
       let s2 = LiveSports(defaults: suite); @MainActor func feed2(_ g: [SportsGame]) { s2.snapshots[eng.id] = .init(games: g, fetchedAt: .now); s2.updateLiveGames(at: .now) }
       s2.preferences.leagues = [eng.id]; feed2([a, b, x3]); @MainActor func shown() -> [String] { s2.barGames.map(\.id) }
@@ -94,13 +94,13 @@ import SwiftUI
       s2.toggleStar(x3); ok(s2.isStarred(x3) && s2.unstarred.isEmpty, "starring it again brings it back"); feed2([a]); s2.toggleStar(a); ok(shown().isEmpty, "a lone game can be removed too"); s2.toggleStar(a); ok(shown() == [a.id], "and put back")
       // timer clicks on either side, then the star
       for g in [[a], []] as [[SportsGame]] { set(false, g, timer: true, meet: g.isEmpty); (w, f) = window(.compact); try? await Task.sleep(for: .seconds(0.8)); l = d.presentation.layout; let r = l.timerControlFrame
-        await click(w, CGPoint(x: r.midX - f.minX, y: r.midY - f.minY)); let side = g.isEmpty ? "left" : "right"; ok(d.timers.session?.paused == true, "timer pauses on the " + side)
+        await click(w, CGPoint(x: r.midX - f.minX, y: r.midY - f.minY)); let side = "right"; ok(d.timers.session?.paused == true, "timer pauses on the " + side)
         (w, f) = window(.compact); try? await Task.sleep(for: .seconds(0.6)); l = d.presentation.layout; let r2 = l.timerControlFrame
-        ok(r2.width == 86 && (g.isEmpty ? abs(r2.maxX - r.maxX) < 1 : abs(r2.minX - r.minX) < 1), "pausing adds an end button on the " + side)
+        ok(r2.width == 86 && abs(r2.minX - r.minX) < 1, "pausing adds an end button on the " + side)
         // the same spot, measured from the camera, resumes
-        let same = g.isEmpty ? r2.maxX - 31 : r2.minX + 31; await click(w, CGPoint(x: same - f.minX, y: r2.midY - f.minY)); ok(d.timers.session?.paused == false, "clicking the time again resumes on the " + side)
+        let same = r2.minX + 31; await click(w, CGPoint(x: same - f.minX, y: r2.midY - f.minY)); ok(d.timers.session?.paused == false, "clicking the time again resumes on the " + side)
         d.timers.togglePause(); (w, f) = window(.compact); try? await Task.sleep(for: .seconds(0.6)); let r3 = d.presentation.layout.timerControlFrame
-        await click(w, CGPoint(x: (g.isEmpty ? r3.minX + 12 : r3.maxX - 12) - f.minX, y: r3.midY - f.minY)); ok(d.timers.session == nil, "the x ends it on the " + side) }
+        await click(w, CGPoint(x: (r3.maxX - 12) - f.minX, y: r3.midY - f.minY)); ok(d.timers.session == nil, "the x ends it on the " + side) }
       set(true, [a, b]); d.sports.starred = [a.id, b.id]; (w, f) = window(.compact); try? await Task.sleep(for: .seconds(0.8)); l = d.presentation.layout; ok(l.musicControlsFrame.maxX <= f.minX + l.leadingWing && f.minX + l.leadingWing - l.musicControlsFrame.maxX <= 10, "Spotify's controls sit next to the camera")
       set(false, [a, b]); d.sports.starred = []; forceHover = true; (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1))
       let star = CGPoint(x: IslandPresentation.contentInset - 8, y: f.height - bar0 - 21); await click(w, star); ok(d.sports.barGames.map(\.id) == [b.id], "clicking the star takes the game off the bar"); await click(w, star); ok(d.sports.isStarred(a), "clicking again puts it back")
@@ -137,7 +137,7 @@ import SwiftUI
       let bd = BluetoothDevice.connected(in: Data(bt.utf8)); let mt = BluetoothDevice.match(uid: "AA-BB-CC-DD-EE-FF:output", name: "x", in: bd); ok(bd.count == 2 && mt?.battery == 79 && mt?.icon == "airpodspro" && bd[1].isSpeaker, "reads the earbud battery and model"); ok(BluetoothDevice.connected(in: Data("{}".utf8)).isEmpty, "odd output is fine")
       for ic in ["battery.25percent","battery.0percent","speaker.wave.1.fill","airpodspro","airpodsmax","airpods.gen3","beats.headphones"] { ok(NSImage(systemSymbolName: ic, accessibilityDescription: nil) != nil, ic) }
       // the bar holds still when it's already wide enough
-      set(false, [a]); d.alerts.current = nil; d.glances.showing = nil; let wide = d.panelLayout(for: .compact)!; d.glances.showing = .level; let lit = d.panelLayout(for: .compact)!; ok(wide.frame == lit.frame && lit.trailing == [.level] && lit.leading == wide.leading, "a busy bar doesn't resize"); set(false, []); ok(d.panelLayout(for: .compact)!.trailingWing == 118, "an idle bar grows to fit"); d.glances.showing = nil
+      set(true, [a]); d.alerts.current = nil; d.glances.showing = nil; let wide = d.panelLayout(for: .compact)!; d.glances.showing = .level; let lit = d.panelLayout(for: .compact)!; ok(wide.frame == lit.frame && lit.trailing == [.level] && lit.leading == wide.leading, "a busy bar doesn't resize"); set(false, []); ok(d.panelLayout(for: .compact)!.trailingWing == 118, "an idle bar grows to fit"); d.glances.showing = nil
       // links
       func link(_ u: String?, _ loc: String?, _ notes: String?) -> String? { UpcomingMeeting.joinURL(eventURL: u.flatMap(URL.init), location: loc, notes: notes)?.absoluteString }
       do { // batteries

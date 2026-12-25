@@ -177,6 +177,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] _ in self?.syncPanel() }
             .store(in: &subscriptions)
 
+        presentation.$scoresOnRight
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncPanel() }
+            .store(in: &subscriptions)
+
         jobs.objectWillChange
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in
@@ -894,19 +900,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if panel.frame != frame { panel.setFrame(frame, display: false) }
     }
 
-    /// Up to two items on each side, the more important one next to the camera. Spotify comes first on the left
-    /// and the main game first on the right. A second game goes on the left.
+    /// Scores default to the left of the camera. While Spotify plays, Spotify takes the left and the scores move
+    /// to the right. Agent jobs, timers and meetings always go right. The main game sits nearest the camera.
     private var compactItems: (leading: [CompactItem], trailing: [CompactItem]) {
-        let games = sports.barGames
-        let main = games.first.map { [CompactItem.game($0.id)] } ?? []
+        let games = sports.barGames.map { CompactItem.game($0.id) }
         let others = otherItems
-        if spotify.track != nil {
-            let second = games.dropFirst().prefix(1).map { CompactItem.game($0.id) }
-            return (second + [.music], main + others.prefix(2 - main.count))
+        if spotify.track != nil || presentation.scoresOnRight {
+            // A question from an agent keeps its place on the bar, ahead of the second score.
+            let asking = jobs.foremost?.state == .needsYou ? Array(others.prefix(1)) : []
+            let music: [CompactItem] = spotify.track != nil ? [.music] : []
+            return (music, Array((asking + games + Array(others.dropFirst(asking.count))).prefix(2)))
         }
-        if games.count > 1 { return ([.game(games[1].id)], main + others.prefix(1)) }
-        if !main.isEmpty { return others.isEmpty ? ([], main) : (main, Array(others.prefix(2))) }
-        return (Array(others.dropFirst().prefix(1)), Array(others.prefix(1)))
+        return (Array(games.reversed()), Array(others.prefix(2)))
     }
 
     /// Everything besides music and games, most important first.

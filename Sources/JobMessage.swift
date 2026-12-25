@@ -28,6 +28,23 @@ struct JobMessage: Codable, Equatable {
     var bundleID: String?
     var tty: String?
     var pid: Int32?
+    /// The tool that sent this. The user decides once whether it may show jobs here.
+    var tool: String?
+    /// A permission request: the sender keeps its connection open for an answer, `allow` or `deny`.
+    var awaitsAnswer: Bool?
+
+    /// Limits what a tool can put on the island. A message is a line or two, not a document, and a tool's
+    /// values are shown as they are, so they're kept short and in range here.
+    func bounded() -> JobMessage {
+        var copy = self
+        copy.id = String(id.prefix(200))
+        copy.title = title.map { String($0.prefix(120)) }
+        copy.detail = detail.map { String($0.prefix(300)) }
+        copy.subagent = subagent.map { String($0.prefix(120)) }
+        copy.tool = tool.map { String($0.prefix(120)) }
+        copy.progress = progress.map { min(max($0, 0), 1) }
+        return copy
+    }
 
     static var socketPath: String {
         ProcessInfo.processInfo.environment["MATCH_ISLAND_SOCKET"]

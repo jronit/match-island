@@ -5,7 +5,15 @@ struct JobRow: View {
     /// Nil when there is no app to go to.
     let open: (() -> Void)?
     var detailLines = 1
+    /// Buttons for a question the user answers from the notch.
+    var choices: Choices?
     @State private var hovering = false
+
+    struct Choices {
+        let allow: String
+        let refuse: String
+        let pick: (Bool) -> Void
+    }
 
     var body: some View {
         if let open {
@@ -49,6 +57,14 @@ struct JobRow: View {
                     }
                 }
                 Spacer(minLength: 5)
+                if let choices {
+                    HStack(spacing: 6) {
+                        Button(choices.refuse) { choices.pick(false) }
+                        Button(choices.allow) { choices.pick(true) }
+                    }
+                    .buttonStyle(UtilityButtonStyle(prominent: true))
+                    .fixedSize()
+                }
             }
             .frame(height: detailLines == 1 ? IslandPresentation.activityHeight
                    : IslandPresentation.jobAlertHeight(for: job.detail))

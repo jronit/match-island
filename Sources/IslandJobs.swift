@@ -20,6 +20,8 @@ struct Job: Identifiable, Equatable {
     var bundleID: String?
     var tty: String?
     var pid: Int32?
+    /// A permission request that the notch can answer right now.
+    var answerable = false
 
     /// Something only the user can answer. Subagents can each have one open.
     struct Request: Equatable {
@@ -27,6 +29,10 @@ struct Job: Identifiable, Equatable {
         var text: String
         let askedAt: Date
     }
+
+    /// The card asking whether a tool may show jobs here.
+    static func approvalID(_ tool: String) -> String { "approve:" + tool }
+    var approvalTool: String? { id.hasPrefix("approve:") ? String(id.dropFirst("approve:".count)) : nil }
 
     var state: State {
         if finished { return failed ? .failed : .done }
@@ -88,6 +94,24 @@ final class IslandJobs: ObservableObject {
     private var visitedAt: [String: Date] = [:]
     var frontmostApp: () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
 
+    /// Tools the user has allowed or refused to show jobs here. Kept on this Mac.
+    @Published private(set) var allowedTools: Set<String>
+    @Published private(set) var refusedTools: Set<String>
+    /// Messages from tools that haven't been allowed yet, held until the user decides.
+    private var held: [String: [JobMessage]] = [:]
+    /// Permission requests waiting for an answer from the notch, by job.
+    private var replies: [Job.ID: Reply] = [:]
+    private struct Reply { let descriptor: Int32; let watch: DispatchSourceRead }
+    private let defaults: UserDefaults
+    private static let allowedKey = "integrations.allowed"
+    private static let refusedKey = "integrations.refused"
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        allowedTools = Set(defaults.stringArray(forKey: Self.allowedKey) ?? [])
+        refusedTools = Set(defaults.stringArray(forKey: Self.refusedKey) ?? [])
+    }
+
     static let visibleLimit = 4
 
     /// Oldest first, so rows never trade places. Running jobs make way when there are too many.
@@ -105,6 +129,12 @@ final class IslandJobs: ObservableObject {
 
     /// Stops showing a job, including anything it would alert about later. A finished job is simply cleared.
     func hide(_ job: Job) {
+        // Not now: the tool's question goes, and it can ask again later.
+        if let tool = job.approvalTool {
+            held[tool] = nil
+            jobs.removeAll { $0.id == job.id }
+            return
+        }
         if job.finished { jobs.removeAll { $0.id == job.id } } else { hiddenIDs.insert(job.id) }
     }
 
@@ -118,7 +148,14 @@ final class IslandJobs: ObservableObject {
 
     // MARK: Messages
 
-    func receive(_ message: JobMessage) {
+    func receive(_ received: JobMessage) {
+        let message = received.bounded()
+        if let tool = message.tool, !allowedTools.contains(tool) {
+            hold(message, from: tool)
+            return
+        }
+        // Anything but a new permission request means Claude carried on, so its waiting hook is no longer needed.
+        if message.awaitsAnswer != true { endReply(message.id) }
         let now = Date()
         let index = jobs.firstIndex { $0.id == message.id }
         if message.event == .ended {
@@ -178,6 +215,7 @@ final class IslandJobs: ObservableObject {
             if !job.isAgent { hiddenIDs.remove(job.id) }
             return
         }
+        job.answerable = replies[job.id] != nil
         if let index { jobs[index] = job } else { jobs.append(job) }
         startTicking()
         let asked = job.state == .needsYou && job.requests != previous.requests
@@ -240,6 +278,10 @@ final class IslandJobs: ObservableObject {
             remaining[index].requests.removeFirst()
         }
         if remaining != jobs { jobs = remaining }
+        // A tool's held messages go with its question, and a reply goes with its job.
+        let asking = Set(jobs.compactMap(\.approvalTool))
+        held = held.filter { asking.contains($0.key) }
+        for id in Array(replies.keys) where !jobs.contains(where: { $0.id == id }) { endReply(id) }
         visitedAt = visitedAt.filter { entry in jobs.contains { $0.id == entry.key } }
         if jobs.isEmpty {
             ticker?.invalidate()
@@ -285,6 +327,74 @@ final class IslandJobs: ObservableObject {
         try? script.run()
     }
 
+    // MARK: Tools and answers
+
+    /// A tool that hasn't been allowed gets one card asking. Its messages wait behind that card.
+    private func hold(_ message: JobMessage, from tool: String) {
+        guard !refusedTools.contains(tool) else { return }
+        var waiting = held[tool] ?? []
+        waiting.append(message)
+        held[tool] = Array(waiting.suffix(10))
+        let id = Job.approvalID(tool)
+        guard !jobs.contains(where: { $0.id == id }) else { return }
+        let now = Date()
+        var job = Job(id: id, source: .command, title: tool, startedAt: now, updatedAt: now)
+        job.requests = [.init(subagent: nil, text: "Allow \(tool) to show jobs here?", askedAt: now)]
+        jobs.append(job)
+        startTicking()
+        announce(job)
+    }
+
+    /// The user's answer about a tool. Its held messages show if it's allowed, and are dropped if it's refused.
+    func decide(_ tool: String, allow: Bool) {
+        if allow {
+            allowedTools.insert(tool)
+            defaults.set(Array(allowedTools), forKey: Self.allowedKey)
+        } else {
+            refusedTools.insert(tool)
+            defaults.set(Array(refusedTools), forKey: Self.refusedKey)
+        }
+        let waiting = held.removeValue(forKey: tool) ?? []
+        jobs.removeAll { $0.id == Job.approvalID(tool) }
+        if allow { for message in waiting { receive(message) } }
+    }
+
+    /// Answers a permission request. The hook that asked gets the answer, and Claude Code goes on with it.
+    func answer(_ job: Job, allow: Bool) {
+        guard replies[job.id] != nil else { return }
+        endReply(job.id, line: #"{"behavior":"\#(allow ? "allow" : "deny")"}"# + "\n")
+        if let index = jobs.firstIndex(where: { $0.id == job.id }) { jobs[index].requests = [] }
+    }
+
+    /// Keeps the connection so the answer can go back to the hook. When the hook closes, its prompt is Claude Code's again.
+    private func holdAnswer(_ client: Int32, for message: JobMessage) {
+        receive(message)
+        endReply(message.id)
+        let watch = DispatchSource.makeReadSource(fileDescriptor: client, queue: .main)
+        watch.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                // Readable with nothing to read means the hook has gone.
+                var byte: UInt8 = 0
+                if recv(client, &byte, 1, MSG_PEEK) == 0 { self?.endReply(message.id) }
+            }
+        }
+        watch.setCancelHandler { close(client) }
+        replies[message.id] = Reply(descriptor: client, watch: watch)
+        watch.resume()
+        setAnswerable(message.id, true)
+    }
+
+    private func endReply(_ id: Job.ID, line: String? = nil) {
+        guard let reply = replies.removeValue(forKey: id) else { return }
+        if let line { _ = line.withCString { write(reply.descriptor, $0, strlen($0)) } }
+        reply.watch.cancel()
+        setAnswerable(id, false)
+    }
+
+    private func setAnswerable(_ id: Job.ID, _ flag: Bool) {
+        if let index = jobs.firstIndex(where: { $0.id == id }), jobs[index].answerable != flag { jobs[index].answerable = flag }
+    }
+
     // MARK: Socket
 
     func listen(at path: String = JobMessage.socketPath) {
@@ -305,6 +415,13 @@ final class IslandJobs: ObservableObject {
         source.setEventHandler { [weak self] in
             while case let client = accept(server, nil, nil), client >= 0 {
                 let message = Self.read(client)
+                if let message, message.awaitsAnswer == true {
+                    // The connection stays open for the answer, so the main queue takes it over.
+                    var on: Int32 = 1
+                    setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+                    DispatchQueue.main.async { self?.holdAnswer(client, for: message) }
+                    continue
+                }
                 close(client)
                 if let message { DispatchQueue.main.async { self?.receive(message) } }
             }
@@ -324,6 +441,8 @@ final class IslandJobs: ObservableObject {
             let count = Darwin.read(client, &buffer, buffer.count)
             guard count > 0 else { break }
             data.append(contentsOf: buffer[..<count])
+            // A message ends with a newline, which lets a permission request keep its connection open.
+            if data.contains(10) { break }
         }
         return try? JSONDecoder().decode(JobMessage.self, from: data)
     }

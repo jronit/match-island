@@ -7,6 +7,7 @@ let usage = """
       island <message>                      Show a message in Match Island
       island run [--title <name>] <command> Run a command and alert when it finishes
       island progress <0-100> <name>        Show progress; 100 finishes it
+      island --tool <name> <message>        Same, from a tool the user allows first
       island hooks claude|codex             Print the hooks that connect a coding agent
     """
 
@@ -15,19 +16,55 @@ func fail(_ message: String, code: Int32 = 1) -> Never {
     exit(code)
 }
 
-@discardableResult
-func send(_ message: JobMessage) -> Bool {
-    guard let data = try? JSONEncoder().encode(message) else { return false }
-    let socket = socket(AF_UNIX, SOCK_STREAM, 0)
-    guard socket >= 0 else { return false }
-    defer { close(socket) }
+/// Connects to the app. Nil if it isn't running.
+func connectToApp() -> Int32? {
+    let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard descriptor >= 0 else { return nil }
     // Never hold up an agent or a script for long.
     var timeout = timeval(tv_sec: 0, tv_usec: 300_000)
-    setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
     var on: Int32 = 1
-    setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-    guard JobMessage.withAddress(JobMessage.socketPath, { connect(socket, $0, $1) }) == 0 else { return false }
-    return data.withUnsafeBytes { write(socket, $0.baseAddress, $0.count) } == data.count
+    setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+    guard JobMessage.withAddress(JobMessage.socketPath, { connect(descriptor, $0, $1) }) == 0 else {
+        close(descriptor)
+        return nil
+    }
+    return descriptor
+}
+
+/// Writes one message, ended by a newline, which is how the app knows it has all of it.
+func writeLine(_ data: Data, to descriptor: Int32) -> Bool {
+    let line = data + Data([10])
+    return line.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) } == line.count
+}
+
+@discardableResult
+func send(_ message: JobMessage) -> Bool {
+    guard let data = try? JSONEncoder().encode(message), let descriptor = connectToApp() else { return false }
+    defer { close(descriptor) }
+    return writeLine(data, to: descriptor)
+}
+
+/// How long a permission request waits for an answer from the notch. Claude Code's own prompt takes over after that.
+let replyTimeout = Int(ProcessInfo.processInfo.environment["MATCH_ISLAND_REPLY_TIMEOUT"] ?? "") ?? 100
+
+/// Sends a permission request and waits for `allow` or `deny`. Returns the hook's output, or nil to leave the decision
+/// to Claude Code.
+func ask(_ message: JobMessage) -> String? {
+    guard let data = try? JSONEncoder().encode(message), let descriptor = connectToApp() else { return nil }
+    defer { close(descriptor) }
+    // The connection stays open for the answer.
+    guard writeLine(data, to: descriptor) else { return nil }
+    var timeout = timeval(tv_sec: replyTimeout, tv_usec: 0)
+    setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    var reply = Data(), byte: UInt8 = 0
+    while read(descriptor, &byte, 1) == 1, byte != 10 { reply.append(byte) }
+    guard let answer = try? JSONSerialization.jsonObject(with: reply) as? [String: String],
+          let behavior = answer["behavior"], behavior == "allow" || behavior == "deny" else { return nil }
+    var decision: [String: Any] = ["behavior": behavior]
+    if behavior == "deny" { decision["message"] = "Denied in Match Island" }
+    let output: [String: Any] = ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": decision]]
+    return (try? JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) }
 }
 
 // MARK: - Where this was started
@@ -107,6 +144,7 @@ func hookMessage(_ input: [String: Any], source: JobMessage.Source) -> JobMessag
         message.detail = shortened(prompt.map(String.init))
     case "PreToolUse", "PermissionRequest":
         message.event = .needsYou
+        message.awaitsAnswer = event == "PermissionRequest"
         message.detail = request(agent, tool: tool, input: input["tool_input"] as? [String: Any] ?? [:])
     case "PostToolUse", "PostToolBatch":
         message.event = .active
@@ -158,7 +196,8 @@ func hooks(for source: JobMessage.Source) -> String {
     ]
     var entries: [String: Any] = [:]
     for (event, matcher) in events {
-        var entry: [String: Any] = ["hooks": [["type": "command", "command": command, "timeout": 2]]]
+        // A permission request waits for the notch to answer, so its hook gets longer.
+        var entry: [String: Any] = ["hooks": [["type": "command", "command": command, "timeout": event == "PermissionRequest" ? 120 : 2]]]
         entry["matcher"] = matcher
         entries[event] = [entry]
     }
@@ -177,9 +216,9 @@ func duration(_ seconds: TimeInterval) -> String {
 
 var childPID: pid_t = 0
 
-func run(_ command: [String], title: String) -> Never {
+func run(_ command: [String], title: String, tool: String?) -> Never {
     var message = JobMessage(id: "run:\(UUID().uuidString)", source: .command, event: .working, title: title,
-                             bundleID: appID, tty: ttyPath(of: getpid()), pid: getpid())
+                             bundleID: appID, tty: ttyPath(of: getpid()), pid: getpid(), tool: tool)
     // Ctrl-C reaches the command directly. This process stays to report the result.
     for name in [SIGINT, SIGQUIT] { signal(name, SIG_IGN) }
     var attributes: posix_spawnattr_t?
@@ -217,6 +256,11 @@ func run(_ command: [String], title: String) -> Never {
 // MARK: - Commands
 
 var arguments = Array(CommandLine.arguments.dropFirst())
+var tool: String?
+if arguments.first == "--tool", arguments.count > 2 {
+    tool = arguments[1]
+    arguments.removeFirst(2)
+}
 guard let first = arguments.first else { fail(usage, code: 64) }
 
 switch first {
@@ -227,7 +271,13 @@ case "hook":
     guard arguments.count == 2, let source = JobMessage.Source(rawValue: arguments[1]) else { exit(0) }
     let data = FileHandle.standardInput.readDataToEndOfFile()
     if let input = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-       let message = hookMessage(input, source: source) { send(message) }
+       let message = hookMessage(input, source: source) {
+        if message.awaitsAnswer == true {
+            if let output = ask(message) { print(output) }
+        } else {
+            send(message)
+        }
+    }
 case "hooks":
     guard arguments.count == 2, let source = JobMessage.Source(rawValue: arguments[1]),
           source == .claude || source == .codex else { fail(usage, code: 64) }
@@ -242,17 +292,17 @@ case "run":
     if arguments.first == "--" { arguments.removeFirst() }
     guard let program = arguments.first else { fail(usage, code: 64) }
     let name = ([(program as NSString).lastPathComponent] + arguments.dropFirst()).joined(separator: " ")
-    run(arguments, title: title ?? shortened(name, to: 80) ?? name)
+    run(arguments, title: title ?? shortened(name, to: 80) ?? name, tool: tool)
 case "progress":
     let name = arguments.dropFirst(2).joined(separator: " ")
     guard arguments.count > 2, let percent = Double(arguments[1]), (0...100).contains(percent) else { fail(usage, code: 64) }
     let message = JobMessage(id: "progress:\(name)", source: .command, event: percent == 100 ? .done : .working,
-                             title: name, progress: percent / 100, bundleID: appID, tty: ttyPath(of: getpid()))
+                             title: name, progress: percent / 100, bundleID: appID, tty: ttyPath(of: getpid()), tool: tool)
     if !send(message) { fail("Match Island isn’t running.") }
 default:
     guard !first.hasPrefix("-") else { fail(usage, code: 64) }
     let text = arguments.joined(separator: " ")
     let message = JobMessage(id: "note:\(UUID().uuidString)", source: .note, event: .done,
-                             title: shortened(text) ?? text, bundleID: appID, tty: ttyPath(of: getpid()))
+                             title: shortened(text) ?? text, bundleID: appID, tty: ttyPath(of: getpid()), tool: tool)
     if !send(message) { fail("Match Island isn’t running.") }
 }

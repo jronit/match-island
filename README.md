@@ -56,7 +56,7 @@ The gear on the island opens **General**. Turn on **Launch at Login** to start q
 
 ## The island
 
-The compact bar puts playback controls to the left of the camera and a live score to the right. A countdown or a running job can share the space. Hover near the top center of the screen to see the full dashboard.
+The compact bar shows a live score to the left of the camera. While Spotify plays, its controls take the left and the score moves to the right. **General → Scores on the Right** keeps the score on the right all the time. Coding agents, countdowns and meetings always sit on the right, so a running job never moves a score. Hover near the top center of the screen to see the full dashboard.
 
 <p align="center">
   <a href="docs/images/dashboard.jpg"><img src="docs/images/dashboard.jpg" width="554" alt="Expanded dashboard with Spotify, a Zoom meeting, Liverpool versus Manchester United and Thunder versus Pistons"></a>
@@ -96,7 +96,7 @@ Match Island covers the Premier League, La Liga, Bundesliga, Serie A, Ligue 1, C
 
 ### Choose the score beside the camera
 
-When several games you follow are live, the bar shows two, one on each side of the camera. Those have a **★**. Click it to take a game off the bar, or hover over another game and click its **☆** to show that one. The first star gets the main spot, to the right of the camera, and the second goes on the left. A third replaces the oldest star. Stars clear when the game ends.
+When several games you follow are live, the bar shows two, both on the left of the camera. Those have a **★**. Click it to take a game off the bar, or hover over another game and click its **☆** to show that one. The first star gets the main spot, nearest the camera, and the second goes outside it. While Spotify plays, both move to the right. A third replaces the oldest star. Stars clear when the game ends.
 
 <p align="center">
   <a href="docs/images/favorites.jpg"><img src="docs/images/favorites.jpg" width="520" alt="A star beside Thunder versus Pistons selects that game for the compact bar"></a>

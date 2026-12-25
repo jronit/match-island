@@ -55,6 +55,7 @@ final class IslandPresentation: ObservableObject {
     }
 
     static let visibilityKey = "island.visible"
+    static let scoresOnRightKey = "island.scoresOnRight"
     static let transitionDuration = 0.3
     static let motion = Animation.timingCurve(0.22, 1, 0.36, 1, duration: transitionDuration)
     nonisolated static let musicControlsWidth: CGFloat = 78
@@ -71,6 +72,10 @@ final class IslandPresentation: ObservableObject {
     }
 
     @Published var isVisible = UserDefaults.standard.object(forKey: visibilityKey) as? Bool ?? true
+    /// Scores start on the right of the camera. Playing Spotify moves them there either way.
+    @Published var scoresOnRight = UserDefaults.standard.bool(forKey: scoresOnRightKey) {
+        didSet { UserDefaults.standard.set(scoresOnRight, forKey: Self.scoresOnRightKey) }
+    }
     @Published var powerOptionsOpen = false
     @Published var timerSetupOpen = false
     @Published var settingsSection: IslandSettings.Section = .general
@@ -586,7 +591,18 @@ struct IslandView: View {
     }
 
     private func jobRow(_ job: Job, detailLines: Int = 1) -> some View {
-        JobRow(job: job, open: jobs.canOpen(job) ? { jobs.open(job) } : nil, detailLines: detailLines)
+        let choices = decisionChoices(for: job)
+        return JobRow(job: job, open: choices == nil && jobs.canOpen(job) ? { jobs.open(job) } : nil,
+                      detailLines: detailLines, choices: choices)
+    }
+
+    /// Allow and refuse for a tool asking to show jobs, or Allow and Deny for a permission request on the notch.
+    private func decisionChoices(for job: Job) -> JobRow.Choices? {
+        if let tool = job.approvalTool {
+            return .init(allow: "Allow", refuse: "Don’t allow") { jobs.decide(tool, allow: $0) }
+        }
+        guard job.answerable else { return nil }
+        return .init(allow: "Allow", refuse: "Deny") { jobs.answer(job, allow: $0) }
     }
 
     /// An urgent job goes first when the dashboard opens. The rest stay in the order they started.
