@@ -9,13 +9,11 @@
   Hover to open the dashboard. Move away to get your screen back.
 </p>
 
-<p align="center">
-  <a href="docs/match-island.mp4?raw=true"><img src="docs/images/preview.gif" width="760" alt="Watch Match Island expand from a tied score to Manchester United’s winning goal and the full dashboard"></a>
-</p>
+https://github.com/user-attachments/assets/0cd362e4-2128-45f5-ae36-5f520490f46e
 
 <p align="center">
-  <strong><a href="docs/match-island.mp4?raw=true">▶ Watch the full demo · 1:12</a></strong>
-  &nbsp; · &nbsp; <a href="docs/match-island.mp4">MP4 · 1080p · 27 MB</a>
+  <strong>Full demo · 1:12</strong>
+  &nbsp; · &nbsp; <a href="docs/match-island.mp4?raw=true">Download 1080p MP4 · 27 MB</a>
   &nbsp; · &nbsp; <a href="#quick-start">Run on macOS 14+</a>
 </p>
 
