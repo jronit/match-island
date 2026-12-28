@@ -663,11 +663,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         clickMonitors = []
     }
 
-    /// Closes Mirror after a click outside the island, along with the island unless it's pinned.
-    /// The first time, that click can be the answer to macOS asking about the camera.
+    /// Closes an alert or Mirror after a click outside the island. Mirror takes the island with it unless it's pinned.
+    /// The first time Mirror opens, that click can be the answer to macOS asking about the camera.
     private func clickedAway(undecided: Bool = AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined) {
-        guard presentation.utility == .mirror, !undecided,
-              !presentation.layout.frame.insetBy(dx: -5, dy: -5).contains(pointerLocation()) else { return }
+        guard !presentation.layout.frame.insetBy(dx: -5, dy: -5).contains(pointerLocation()) else { return }
+        if presentation.layout.mode == .alert {
+            alerts.dismiss()
+            syncPanel()
+            return
+        }
+        guard presentation.utility == .mirror, !undecided else { return }
         if presentation.pinned {
             animateContents { $0.setUtility(nil) }
         } else {
@@ -828,6 +833,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             glances.reset()
             jobsWereShown = false
             pointerWantsDashboard = false
+            if presentation.utility != .mirror { stopWatchingForClicksAway() }
             return
         }
         updateUrgency()
@@ -851,6 +857,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pointerAtAlert = shownAlertID == nil ? nil : NSEvent.mouseLocation
         }
         let mode: IslandPresentation.Mode = showsDashboard ? .dashboard : (alerts.current == nil ? .compact : .alert)
+        // An expanded alert watches for clicks outside it, as Mirror does.
+        if mode == .alert {
+            if clickMonitors.isEmpty { watchForClicksAway() }
+        } else if presentation.utility != .mirror {
+            stopWatchingForClicksAway()
+        }
 
         glances.barIsFree = mode == .compact
         spotify.isWatched = mode == .dashboard

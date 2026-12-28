@@ -44,6 +44,8 @@ import SwiftUI
     let live = Task { @MainActor in let d = AppDelegate(), p = d.presentation
       p.isVisible = true; d.calendar.preview = true; d.createPanel(); d.panel!.alphaValue = 0; d.panel!.ignoresMouseEvents = true
       d.pointerTimer?.invalidate(); d.connectAlerts()
+      // A real click during the test would close the alert.
+      d.pointerLocation = { CGPoint(x: p.layout.frame.midX, y: p.layout.frame.midY) }
       d.alerts.$current.receive(on: DispatchQueue.main).sink { _ in d.syncPanel() }.store(in: &d.subscriptions)
       d.syncPanel(); let m = meet(63); d.calendar.meeting = m; d.calendar.scheduleAlert(); d.syncPanel()
       ok(p.layout.mode == .compact && p.urgent == .meeting, "meeting is emphasized before it alerts"); await wait(2); ok(p.layout.mode == .compact, "no early alert")

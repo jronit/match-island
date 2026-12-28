@@ -162,6 +162,15 @@ import SwiftUI
         ad.pointerLocation = { CGPoint(x: f().midX, y: f().minY - 60) }; ad.mirror.state = .starting; ad.clickedAway(undecided: true); ok(ad.presentation.utility == .mirror, "answering the camera prompt keeps it")
         ad.mirror.state = .live; ad.clickedAway(undecided: false); ok(ad.presentation.utility == nil && ad.mirror.state == .idle && ad.presentation.layout.mode == .compact, "clicking anywhere else closes it and stops the camera")
         open(pinned: true); ad.clickedAway(undecided: false); ok(ad.presentation.utility == nil && ad.presentation.layout.mode == .dashboard && ad.presentation.pinned, "a pinned island only loses the mirror"); ad.setDashboardExpanded(false); ad.presentation.utility = .shelf; ad.clickedAway(undecided: false); ok(ad.presentation.utility == .shelf, "other tools aren't affected"); ad.presentation.utility = nil; p.orderOut(nil) }
+      do { // clicking away from an alert
+        let ad = AppDelegate(); ad.spotify.track = nil; ad.createPanel(); let p = ad.panel!; p.alphaValue = 0; p.ignoresMouseEvents = true; ad.pointerTimer?.invalidate(); ad.presentation.isVisible = true
+        let f = { ad.presentation.layout.frame }, mode = { ad.presentation.layout.mode }
+        @MainActor func goal(_ id: String) -> IslandAlert { .goal(ScoreMoment(game: game(id), play: .init(player: "x", description: "y"))) }
+        ad.syncPanel(); ok(ad.clickMonitors.isEmpty, "nothing open, so clicks aren't watched")
+        ad.alerts.add(goal("c1")); ad.syncPanel(); ok(mode() == .alert && ad.clickMonitors.count == 2, "an alert watches for clicks")
+        ad.pointerLocation = { CGPoint(x: f().midX, y: f().midY) }; ad.clickedAway(undecided: false); ok(mode() == .alert && ad.alerts.current != nil, "clicking the alert keeps it")
+        ad.pointerLocation = { CGPoint(x: f().midX, y: f().minY - 60) }; ad.clickedAway(undecided: true); ok(mode() == .compact && ad.alerts.current == nil && ad.clickMonitors.isEmpty, "clicking anywhere else closes it and stops watching")
+        ad.alerts.add(goal("c2")); ad.syncPanel(); ad.setDashboardExpanded(true); ok(mode() == .dashboard && ad.clickMonitors.isEmpty, "opening the island stops watching"); ad.setDashboardExpanded(false); ad.alerts.reset(); p.orderOut(nil) }
       do { // typing a time
         let ad = AppDelegate(); ad.spotify.track = nil; ad.createPanel(); let p = ad.panel!; p.alphaValue = 0; p.ignoresMouseEvents = true; ad.pointerTimer?.invalidate(); var asked = 0; ad.takeKeyboard = { _ in asked += 1 }
         ad.presentation.isVisible = true; ad.setDashboardExpanded(true); let rv = (p.contentView as! IslandHost).rootView; rv.setTimerSetup(true); ok(!p.canBecomeKey, "never takes the keyboard on its own"); try? await Task.sleep(for: .seconds(0.6))

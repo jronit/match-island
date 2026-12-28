@@ -75,7 +75,7 @@ Hiding a game skips that matchup only. Hiding a command leaves it running. Closi
 
 The island shows one alert at a time. In order of priority, it shows a meeting starting, an agent waiting for you, a meeting ending, a finished timer, a completed job, a score change, then a pregame reminder. A queued alert appears only if it still matters.
 
-Hover over an alert to hold it open. In the dashboard, Spotify stays at the top and the most urgent activity moves up beneath it.
+Hover over an alert to hold it open. Click anywhere outside it, or **×**, to close it early. In the dashboard, Spotify stays at the top and the most urgent activity moves up beneath it.
 
 </details>
 
