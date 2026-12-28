@@ -21,6 +21,8 @@ final class IslandPresentation: ObservableObject {
         /// What the bar shows on each side of the camera, left to right.
         var leading: [CompactItem] = []
         var trailing: [CompactItem] = []
+        var bareNotch = false
+        var idle: Bool { mode == .compact && leading.isEmpty && trailing.isEmpty }
 
         var barFrame: CGRect {
             CGRect(x: frame.minX, y: frame.maxY - barHeight, width: frame.width, height: barHeight)
@@ -62,6 +64,7 @@ final class IslandPresentation: ObservableObject {
     }
 
     static let visibilityKey = "island.visible"
+    static let indentKey = "island.showIdleIndent"
     static let pauseKey = "spotify.pauseMinutes"
     static let transitionDuration = 0.3
     static let motion = Animation.timingCurve(0.22, 1, 0.36, 1, duration: transitionDuration)
@@ -79,6 +82,9 @@ final class IslandPresentation: ObservableObject {
     }
 
     @Published var isVisible = UserDefaults.standard.object(forKey: visibilityKey) as? Bool ?? true
+    @Published var showIdleIndent = UserDefaults.standard.object(forKey: indentKey) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showIdleIndent, forKey: Self.indentKey) }
+    }
     @Published var pauseMinutes = UserDefaults.standard.object(forKey: pauseKey) as? Int ?? 2 {
         didSet { UserDefaults.standard.set(pauseMinutes, forKey: Self.pauseKey) }
     }
@@ -345,11 +351,6 @@ struct IslandView: View {
     @State private var catchUpPointer = CGPoint.zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var idle: Bool {
-        spotify.track == nil && sports.barGames.isEmpty && calendar.rows.isEmpty && (!presentation.enabled(.timers) || timers.session == nil)
-            && jobs.shown.isEmpty
-    }
-
     private enum DashboardSection { case music, shelf, calendar, jobs, timer, games, nextGame, batteries, mirror }
 
     /// Spotify first, then the item that was urgent on opening, then the usual order.
@@ -441,7 +442,7 @@ struct IslandView: View {
             } else {
                 compactBar
             }
-            if idle && compactMode && layout.trailing.isEmpty {
+            if layout.idle && !layout.bareNotch {
                 Capsule().fill(.white.opacity(0.24))
                     .frame(width: 18, height: 2)
                     .frame(height: 5)
@@ -493,7 +494,7 @@ struct IslandView: View {
         .background {
             // Solid black in every state, so the open island still reads as part of the camera notch.
             let shell = NotchShell(shoulder: compactMode ? 9 : 13, radius: compactMode ? 13 : 25)
-            shell.fill(.black)
+            shell.fill(layout.bareNotch ? Color.clear : Color.black)
                 .overlay(alignment: .topLeading) { albumGlow }
                 .clipShape(shell)
                 .allowsHitTesting(false)
@@ -1189,6 +1190,9 @@ struct IslandView: View {
                     }
                 }
             }
+            if presentation.enabled(.games) {
+                quietIcon("sportscourt", label: "Sports", action: openSports)
+            }
             // Last in its group, so the other tools stay put while a timer is running.
             if presentation.enabled(.timers) && timers.session == nil && presentation.utility != .mirror {
                 quietIcon("timer", label: presentation.timerSetupOpen ? "Close timer setup" : "Start a timer",
@@ -1218,7 +1222,6 @@ struct IslandView: View {
                 compactAction("Hide", label: "Hide Island", action: hideIsland)
                 compactAction("Quit", label: "Quit Match Island", action: quit)
             } else {
-                if presentation.enabled(.games) { quietIcon("sportscourt", label: "Sports", action: openSports) }
                 quietIcon("gearshape", label: "General Settings", action: openSettings)
             }
             quietIcon("power", label: presentation.powerOptionsOpen ? "Close power options" : "Power options",
@@ -1486,7 +1489,9 @@ private struct SectionRule: ViewModifier {
 
 /// Track the mouse in the nonactivating panel without taking keyboard focus.
 struct SpotifyScrubber: NSViewRepresentable {
+    static let targetHeight: CGFloat = 24
     let duration: TimeInterval
+    let hover: (Bool) -> Void
     let preview: (TimeInterval?) -> Void
     let seek: (TimeInterval) -> Void
 
@@ -1497,6 +1502,26 @@ struct SpotifyScrubber: NSViewRepresentable {
         var control: SpotifyScrubber?
         private var active: SpotifyScrubber?
 
+        private var hoverArea: NSTrackingArea?
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            guard hoverArea?.rect != bounds else { return }
+            if let hoverArea { removeTrackingArea(hoverArea) }
+            let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways],
+                                      owner: self, userInfo: nil)
+            addTrackingArea(area)
+            hoverArea = area
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard bounds.contains(convert(point, from: superview)) else { return nil }
+            return super.hitTest(point)
+        }
+
+        override func mouseEntered(with event: NSEvent) { control?.hover(true) }
+        override func mouseExited(with event: NSEvent) { control?.hover(false) }
+
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         private func position(_ event: NSEvent, in control: SpotifyScrubber) -> TimeInterval {
@@ -1506,7 +1531,7 @@ struct SpotifyScrubber: NSViewRepresentable {
         }
 
         override func mouseDown(with event: NSEvent) {
-            guard let control else { return }
+            guard let control, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
             active = control
             control.preview(position(event, in: control))
         }
@@ -1556,13 +1581,14 @@ private struct SpotifyTimeline: View {
                     .contentShape(Rectangle())
                     .overlay {
                         if track.duration > 0 {
-                            SpotifyScrubber(duration: track.duration, preview: { dragPosition = $0 }, seek: seek)
-                                .frame(height: 24)
-                                .onHover { hovering = $0 }
+                            SpotifyScrubber(duration: track.duration, hover: { hovering = $0 },
+                                            preview: { dragPosition = $0 }, seek: seek)
                         }
                     }
                 }
-                .frame(height: 16)
+                .frame(height: SpotifyScrubber.targetHeight)
+                // Keep the bar centered and the time labels in their original positions.
+                .padding(.vertical, (16 - SpotifyScrubber.targetHeight) / 2)
 
                 HStack {
                     Text(timestamp(elapsed))

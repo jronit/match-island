@@ -203,6 +203,10 @@ private struct GeneralPage: View {
                          ? "Show activities at the camera notch."
                          : "Open Match Island from Spotlight or the menu bar to show it again.")
                 }
+                Toggle(isOn: $presentation.showIdleIndent) {
+                    Text("Show Idle Indent")
+                    Text("Turn off to hide the idle indicator and open the dashboard only when the pointer enters the notch.")
+                }
                 Toggle(isOn: Binding(
                     get: { loginStatus == .enabled || loginStatus == .requiresApproval },
                     set: setLaunchAtLogin

@@ -36,6 +36,7 @@ if [ ! -s "$install_id_file" ]; then
     (umask 077; /usr/bin/uuidgen > "$install_id_file")
 fi
 /usr/bin/plutil -insert MatchIslandInstallation -string "$(cat "$install_id_file")" "$app/Contents/Info.plist"
+cp Resources/katex.min.js Resources/KaTeX-LICENSE.txt "$app/Contents/Resources/"
 cp Resources/MatchIsland.icns "$app/Contents/Resources/MatchIsland.icns"
 /usr/bin/codesign --force --sign "$identity" --timestamp=none --options runtime "$macos/island"
 # Let codesign bind the designated requirement to the signing certificate.

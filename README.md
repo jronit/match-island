@@ -44,6 +44,8 @@ Open **Games → Following** to pick a team, play a song in the Spotify desktop 
 <details>
 <summary><strong>Start at login, hide the island or quit</strong></summary>
 
+**General → Show Idle Indent** is on by default. Turn it off to hide the idle indicator and open the dashboard only inside the notch. Displays without a camera cutout use a small area at the top center. Active controls and alerts remain visible.
+
 The gear opens **General** at the bottom of the sidebar. Select a feature to switch it on or off and adjust its options. **Games** includes the schedule, **Following**, and **Score Alerts**. Turn on **Launch at Login** to start quietly. The power button lets you **Hide** or **Quit**. If you hide the island, choose **Show Island** from the Match Island menu bar icon.
 
 <p align="center">
@@ -96,6 +98,8 @@ Click the field, type up to 500 characters, and press **Return** or click the ar
 
 Each question goes directly to your selected model with a brief answer instruction and your local date, time and time zone. No prior messages are included. ChatGPT and OpenAI API requests offer native web search on every turn. The model decides whether to search. Availability and charges depend on your model and plan. Quick Ask displays the full answer and any returned source links. Provider errors appear directly. OpenRouter and Ollama receive standard chat requests. Match Island sends no questions to a separate search service.
 
+Quick Ask displays **bold**, *italics*, inline code and clickable source domains. Equations enclosed in `\(…\)` or `$…$` appear inline. Use `\[…\]` or `$$…$$` for display equations. The bundled [KaTeX renderer](Resources/KaTeX-LICENSE.txt) formats the math locally. Unsupported expressions fall back to text.
+
 Click **×** to cancel or clear, or press **Escape** while editing. Closing the dashboard clears the question and reply. The box stays hidden during Mirror mode. Turn off **Show Quick Ask** to remove it entirely.
 
 Credentials are saved per provider in macOS Keychain with synchronization disabled. Each checkout uses a separate ChatGPT Keychain entry and registration. The build generates a random identifier in the ignored `.build/installation-id` file. Rebuilding keeps the same identifier. A fresh clone or removing that file requires a new sign-in. The identifier alone cannot authorize requests. Do not share your macOS account, Keychain, or local build folder.
@@ -108,7 +112,7 @@ If macOS asks whether Match Island can access its Quick Ask item, choose **Alway
 
 ### Find a game and follow it
 
-Click the **Sports** button beside the gear. In **Games**, pick a date and use the league menu to narrow the schedule. Click **Follow** for one matchup, or open **Games → Following** to search for a team, league or entire sport.
+Click the **Sports** button in the left-hand tools group. In **Games**, pick a date and use the league menu to narrow the schedule. Click **Follow** for one matchup, or open **Games → Following** to search for a team, league or entire sport.
 
 <p align="center">
   <a href="docs/images/games.png"><img src="docs/images/games.png" width="49%" alt="Games grouped by league, with a date strip, live scores and Follow buttons"></a>

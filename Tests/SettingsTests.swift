@@ -1,3 +1,4 @@
+import WebKit
 import AppKit
 import SwiftUI
 import Security
@@ -90,9 +91,33 @@ import Security
             let cited = try? ChatPlan.reply(["output":output])
             check(cited?.text == "Answer" && cited?.sources.first?.host == "example.org", "Return native citations")
             let url = URL(string: "https://www.example.org/article?id=2")!
-            let formatted = QuickReply(text: "See [long title](\(url)) or https://news.test/story.", sources: [url]).formatted()
+            let formatted = QuickReply(text: "See [long title](\(url)) or https://news.test/story.", sources: [url]).rendered().content
             check(String(formatted.characters) == "See example.org or news.test.", "Compact inline links without duplicate sources")
             check(formatted.runs.compactMap { $0.link } == [url, URL(string: "https://news.test/story")!], "Links preserve destinations")
+            let bold = QuickReply(text: "**Result:** £10\nCosts $10 and $20.").rendered()
+            check(String(bold.content.characters) == "Result: £10\nCosts $10 and $20." && bold.formulas.isEmpty, "Markdown preserves currency and newlines")
+            check(bold.content.runs.first?.inlinePresentationIntent?.contains(.stronglyEmphasized) == true, "Strong emphasis renders without asterisks")
+            let math = QuickReply(text: #"**Answer:** \(\frac{1}{2}\) \[x^2\] $a_i$ $$\sqrt{2}$$ [source](https://example.org/x) <img src=x>"#).rendered()
+            check(math.formulas.count == 4 && math.formulas.values.filter(\.display).count == 2, "Inline and display math delimiters")
+            let literal = QuickReply(text: "Code: `$x$ **a**`").rendered()
+            check(literal.formulas.isEmpty && String(literal.content.characters).contains("**a**"), "Code spans stay literal")
+            do {
+                let script = try String(contentsOfFile: "dist/Build.noindex/Match Island.app/Contents/Resources/katex.min.js", encoding: .utf8)
+                let browser = WKWebView(frame: NSRect(x: 0,y: 0,width: 396,height: 76), configuration: MathAnswerView.configuration(script: script))
+                let navigation = MathAnswerView.Coordinator()
+                browser.navigationDelegate = navigation
+                browser.loadHTMLString(math.html(), baseURL: nil)
+                for _ in 0..<100 {
+                    try await Task.sleep(for: .milliseconds(50))
+                    if !browser.isLoading { break }
+                }
+                let valid = try await browser.evaluateJavaScript("""
+                    document.querySelectorAll('math').length === 4 && !!document.querySelector('mfrac')
+                    && !!document.querySelector('msup') && document.querySelector('strong')?.textContent === 'Answer:'
+                    && document.querySelector('a')?.textContent === 'example.org' && !document.querySelector('img')
+                    """)
+                check(valid as? Bool == true, "Offline WebKit renders math, bold and compact links without model HTML")
+            } catch { check(false, "Math rendering test: \(error)") }
             // Exercise both event paths without changing the user's clipboard.
             final class Editor: NSTextView {
                 var actions: [String] = []

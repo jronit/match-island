@@ -209,6 +209,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] _ in self?.syncPanel() }
             .store(in: &subscriptions)
 
+        presentation.$showIdleIndent
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncPanel(animate: false) }
+            .store(in: &subscriptions)
+
         presentation.$pauseMinutes
             .sink { [weak self] minutes in self?.spotify.pauseMinutes = minutes }
             .store(in: &subscriptions)
@@ -446,8 +452,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         scores.target = self
         visibilityItem.target = self
         menu.addItem(visibilityItem)
-        let replay = menu.addItem(withTitle: "Replay Arsenal Goal", action: #selector(replayGoal), keyEquivalent: "r")
-        replay.target = self
         let open = menu.addItem(withTitle: "Open Spotify", action: #selector(openSpotify), keyEquivalent: "")
         open.target = self
         retry.target = self
@@ -474,8 +478,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             status.title = "Waiting for Spotify playback"
         }
     }
-
-    @objc private func replayGoal() { sports.replayGoal() }
 
     @objc private func showSettings() { openSettingsWindow(section: .general) }
     @objc private func showSports() {
@@ -902,6 +904,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func opensDashboard(_ pointer: CGPoint, from layout: IslandPresentation.Layout) -> Bool {
         let bar = layout.mode == .compact ? layout.frame : layout.barFrame
         if bar.contains(pointer) { return true }
+        if layout.bareNotch { return false }
         // An alert's own content is right below its bar.
         let below: CGFloat = layout.mode == .compact ? 8 : 0
         let area = CGRect(x: bar.minX - 12, y: bar.minY - below, width: bar.width + 24, height: bar.height + below)
@@ -1067,7 +1070,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let top = screen.frame.maxY
         let center: CGFloat
-        let cameraWidth: CGFloat
+        var cameraWidth: CGFloat
         var barHeight: CGFloat
         if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
            right.minX > left.maxX {
@@ -1092,7 +1095,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let reserved = trailing.reduce(IslandPresentation.width(of: trailing)) { $0 - ($1.isFlexible ? 21 : 0) }
         let leadingWing: CGFloat
         let trailingWing: CGFloat
-        if mode == .compact {
+        let idle = mode == .compact && items.leading.isEmpty && trailing.isEmpty
+        let bareNotch = idle && !presentation.showIdleIndent
+        if bareNotch {
+            // Remove the shell margins and use only the camera cutout for pointer tracking.
+            if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
+               right.minX > left.maxX, screen.safeAreaInsets.top > 0 {
+                cameraWidth = right.minX - left.maxX
+                barHeight = screen.safeAreaInsets.top
+            }
+            leadingWing = 0
+            trailingWing = 0
+        } else if mode == .compact {
             leadingWing = IslandPresentation.wingWidth(items.leading, margin: 20)
             // Never narrower than usual, so a busy bar holds still.
             trailingWing = max(IslandPresentation.wingWidth(trailing, margin: 14),
@@ -1135,7 +1149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let available = top - screen.visibleFrame.minY - barHeight - 12
             (sportsHeight, contentHeight) = dashboardSize(available: available, hasMusic: presentation.showsMusic(spotify.track))
         }
-        let grip: CGFloat = mode == .compact && items.leading.isEmpty && trailing.isEmpty ? 5 : 0
+        let grip: CGFloat = idle && !bareNotch ? 5 : 0
         let height = barHeight + contentHeight + grip
         return IslandPresentation.Layout(
             mode: mode, frame: CGRect(x: x, y: top - height, width: width, height: height),
@@ -1144,7 +1158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sportsHeight: sportsHeight, contentHeight: contentHeight,
             // An alert carries one message, so only the music controls stay beside it.
             leading: mode == .compact ? items.leading : (glance == .level ? [.level] : (hasMusic ? [.music] : [])),
-            trailing: mode == .compact ? trailing : []
+            trailing: mode == .compact ? trailing : [], bareNotch: bareNotch
         )
     }
 

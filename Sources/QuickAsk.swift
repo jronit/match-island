@@ -129,40 +129,6 @@ struct QuickReply {
     let text: String
     var sources: [URL] = []
 
-    // Keep destinations intact, but show each reference only once.
-    func formatted() -> AttributedString {
-        var result = AttributedString()
-        var used = Set<URL>()
-        func reference(_ url: URL) -> AttributedString {
-            var host = url.host ?? "Source"
-            if host.hasPrefix("www.") { host.removeFirst(4) }
-            var label = AttributedString(host)
-            label.link = url
-            label.foregroundColor = .cyan
-            used.insert(url)
-            return label
-        }
-        var start = text.startIndex
-        for match in Self.references.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            let group = match.range(at: 1).location == NSNotFound ? 2 : 1
-            guard let whole = Range(match.range, in: text),
-                  let target = Range(match.range(at: group), in: text),
-                  let url = URL(string: String(text[target])), url.host != nil else { continue }
-            result += AttributedString(String(text[start..<whole.lowerBound]))
-            result += reference(url)
-            start = whole.upperBound
-        }
-        result += AttributedString(String(text[start...]))
-        for url in sources where !used.contains(url) {
-            result += AttributedString("  ")
-            result += reference(url)
-        }
-        return result
-    }
-
-    private static let references = try! NSRegularExpression(
-        pattern: #"(?i)\[[^\]\n]*\]\((https?://(?:[^\s()]|\([^\s()]*\))+)\)|\b(https?://(?:[^\s<>()\]]|\([^\s()]*\))+?)(?=[\s<>)\]?!.,:;]*($|\s))"#)
-
     static func links(_ annotations: [[String: Any]]) -> [URL] {
         var seen = Set<URL>()
         return annotations.compactMap { item in
@@ -526,11 +492,19 @@ struct QuickAskBar: View {
                 .frame(height: 34)
                 .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 11))
                 if !ask.answer.isEmpty {
-                    ScrollView {
-                        Text(QuickReply(text: ask.answer, sources: ask.sources).formatted()).font(.system(size: 13)).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if ask.failed {
-                            Button("Quick Ask Settings…", action: ask.openSettings)
+                    let reply = QuickReply(text: ask.answer, sources: ask.sources).rendered()
+                    Group {
+                        if !reply.formulas.isEmpty && !ask.failed {
+                            MathAnswerView(answer: reply)
+                        } else {
+                            ScrollView {
+                                Text(ask.failed ? AttributedString(ask.answer) : reply.content)
+                                    .font(.system(size: 13)).textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                if ask.failed {
+                                    Button("Quick Ask Settings…", action: ask.openSettings)
+                                }
+                            }
                         }
                     }
                     .frame(height: 76)

@@ -79,7 +79,19 @@ d.spotify.track = .preview; d.sports.starred = [g[0].id, g[1].id]; d.syncPanel()
       await opens(CGPoint(x: cam, y: e.maxY), true, "top middle of the screen opens an empty island"); await opens(CGPoint(x: cam, y: e.midY), true, "under the camera"); await opens(CGPoint(x: e.minX + 1, y: e.maxY), true, "top left corner"); await opens(CGPoint(x: e.maxX - 1, y: e.maxY), true, "top right corner")
       await opens(CGPoint(x: e.minX - 10, y: e.maxY), true, "just beside it"); await opens(CGPoint(x: cam, y: e.minY - 6), true, "just below it"); await opens(CGPoint(x: e.minX - 16, y: e.maxY), false, "not farther out"); await opens(CGPoint(x: cam, y: e.minY - 12), false, "not farther down"); await opens(CGPoint(x: cam, y: e.maxY + 40), false, "not from a display above")
       await away(); let c1 = changes; at = CGPoint(x: cam, y: e.maxY); await wait(0.05); at = CGPoint(x: -9000, y: 0); await wait(0.5); ok(changes == c1, "flying past doesn't open it")
+      p.showIdleIndent = false
+      d.syncPanel(animate: false)
+      let bare = p.layout
+      ok(bare.bareNotch && bare.frame == bare.barFrame && bare.frame.width == bare.cameraWidth, "No idle strip or wings")
+      ok(!IslandPresentation().showIdleIndent, "Idle indicator preference persists")
+      await opens(CGPoint(x: bare.frame.minX - 1, y: bare.frame.midY), false, "No opening beside hidden notch")
+      await opens(CGPoint(x: bare.frame.maxX + 1, y: bare.frame.midY), false, "No opening to the right of hidden notch")
+      await opens(CGPoint(x: cam, y: bare.frame.minY - 1), false, "No opening below hidden notch")
+      await opens(CGPoint(x: cam, y: bare.frame.maxY), true, "Camera opens the hidden idle dashboard")
+      await away()
       d.spotify.track = .preview; d.syncPanel(); await away()
+      ok(!p.layout.bareNotch && !p.layout.leading.isEmpty, "Playback remains visible with idle indicator off")
+      p.showIdleIndent = true
       let mf = p.layout.musicControlsFrame, art = p.layout.artworkFrame
       ok(art.maxX < cam - p.layout.cameraWidth / 2 && mf.minX > cam + p.layout.cameraWidth / 2, "artwork left and transport right")
       await opens(CGPoint(x: art.midX, y: art.midY), false, "artwork stays clickable")
