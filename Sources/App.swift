@@ -5,7 +5,7 @@ import ServiceManagement
 import SwiftUI
 
 final class IslandPanel: NSPanel {
-    /// Only while typing a time, so the island never takes the keyboard otherwise.
+    /// Only while entering a time or a question, so the island never takes the keyboard otherwise.
     var isTyping = false
     var keyboardLost: (() -> Void)?
     override var canBecomeKey: Bool { isTyping }
@@ -17,7 +17,26 @@ final class IslandPanel: NSPanel {
     }
     var mousePressed: (() -> Void)?
 
+    // The nonactivating panel has no Edit menu to route keyboard shortcuts.
+    private func handleEdit(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, isTyping, let editor = firstResponder as? NSTextView,
+              event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command else { return false }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "a": editor.selectAll(nil)
+        case "c": editor.copy(nil)
+        case "x" where editor.isEditable: editor.cut(nil)
+        case "v" where editor.isEditable: editor.pasteAsPlainText(nil)
+        default: return false
+        }
+        return true
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        handleEdit(event) || super.performKeyEquivalent(with: event)
+    }
+
     override func sendEvent(_ event: NSEvent) {
+        if handleEdit(event) { return }
         if event.type == .leftMouseDown || event.type == .rightMouseDown { mousePressed?() }
         super.sendEvent(event)
     }
@@ -144,6 +163,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         timers.soundEnabled = presentation.enabled(.timers)
         createMenu()
         createPanel()
+        presentation.ask.openSettings = { [weak self] in
+            self?.setTyping(false)
+            self?.openSettingsWindow(section: .ask)
+        }
+        presentation.ask.$enabled.combineLatest(presentation.ask.$answer)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] enabled, _ in
+                guard let self else { return }
+                if !enabled && self.presentation.editingQuestion { self.setTyping(false) }
+                self.syncPanel()
+            }
+            .store(in: &subscriptions)
 
         spotify.$track
             .receive(on: DispatchQueue.main)
@@ -208,6 +239,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         connectAlerts()
         jobs.setEnabled(presentation.enabled(.jobs))
+        clipboard.enteringCredentials = { [weak self] in
+            self?.settingsWindow?.isVisible == true && self?.presentation.settingsSection == .ask
+        }
         shelf.restore()
         if presentation.enabled(.shelf) { clipboard.start() }
         let kept = shelf.items
@@ -535,10 +569,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openSettings: { [weak self] in self?.showSettings() },
             openSports: { [weak self] in self?.showSports() },
             openGame: { [weak self] game, page in self?.showGame(game, page: page) },
+            toggleDashboardDetails: { [weak self] in self?.toggleDashboardDetails() },
             setDashboardExpanded: { [weak self] expanded in self?.setDashboardExpanded(expanded) },
             setTimerSetup: { [weak self] open in
                 self?.presentation.timerSetupOpen = open
-                if !open { self?.setTyping(false) }
+                if !open && self?.presentation.editingQuestion != true { self?.setTyping(false) }
                 self?.syncPanel()
             },
             setTyping: { [weak self] in self?.setTyping($0) },
@@ -647,7 +682,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncPanel()
     }
 
+    private func toggleDashboardDetails() {
+        guard !presentation.requiresFullDashboard else { return }
+        animateContents { island in
+            let state = island.presentation
+            state.toggleDetailsPreference()
+            if !state.showsAll {
+                island.setTyping(false)
+                state.timerSetupOpen = false
+                state.powerOptionsOpen = false
+                state.hiddenOpen = false
+                state.openEvent = nil
+                island.setUtility(nil)
+            }
+            island.syncPanel()
+        }
+    }
+
     private func closeDashboardOptions() {
+        presentation.restoreDetailsPreference()
+        if presentation.ask.busy || !presentation.ask.question.isEmpty || !presentation.ask.answer.isEmpty {
+            presentation.ask.clear()
+        }
         presentation.powerOptionsOpen = false
         presentation.hiddenOpen = false
         presentation.timerSetupOpen = false
@@ -672,7 +728,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The island opens around the pointer, which is already on the alert.
     private func openFromAlert() {
-        if presentation.layout.mode == .alert { dashboardOpen = true }
+        if presentation.layout.mode == .alert {
+            presentation.showsAll = true
+            dashboardOpen = true
+        }
     }
 
     private func setUtility(_ tool: IslandPresentation.Utility?) {
@@ -683,6 +742,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             mirror.close()
             stopWatchingForClicksAway()
         }
+        if tool != nil { presentation.showsAll = true }
         presentation.utility = tool
         if tool != .agenda {
             presentation.openEvent = nil
@@ -691,6 +751,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         leftShelfAt = nil
         if tool != .shelf { presentation.shelfPeeking = false }
         if tool == .mirror {
+            if presentation.editingQuestion { setTyping(false) }
             presentation.quietSetupOpen = false
             mirror.open()
             watchForClicksAway()
@@ -760,9 +821,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return now - pointerMovedAt > 1 ? 0.1 : nil
     }
 
-    /// Takes the keyboard for the timer's minutes, and gives it back.
+    /// Takes the keyboard for an active field and returns it when editing ends.
     private func setTyping(_ typing: Bool) {
         guard let panel, presentation.isTyping != typing else { return }
+        if !typing { presentation.editingQuestion = false }
         presentation.isTyping = typing
         panel.isTyping = typing
         if typing {
@@ -786,7 +848,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let dashboard = layout.mode == .dashboard
         let overMusic = !dashboard && spotify.track != nil &&
             // Above and below the buttons, the bar opens as it does anywhere else.
-            layout.musicControlsFrame.insetBy(dx: -5, dy: 4).contains(pointer)
+            [layout.musicControlsFrame, layout.artworkFrame].contains { $0.insetBy(dx: -5, dy: 4).contains(pointer) }
         let overTimer = layout.mode == .compact && timers.session?.finished == false && layout.timerControlFrame.insetBy(dx: 0, dy: 4).contains(pointer)
 
         // Use the visible layout, not the temporary window bounds used during animation.
@@ -797,7 +859,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let besideDashboard = dashboard && !insideDashboard && !presentation.pinned
             && panelLayout(for: .compact).map { opensDashboard(pointer, from: $0) } == true
         if besideDashboard { approachingDashboard = true } else if insideDashboard || !dashboard { approachingDashboard = false }
-        shelfShortcuts.active = !insideDashboard || presentation.utility != .shelf ? []
+        shelfShortcuts.active = !insideDashboard || presentation.isTyping || presentation.utility != .shelf ? []
             : (openShelf.selection.isEmpty ? [.paste] : [.paste, .copy])
         if insideDashboard || previousDashboardFrame?.contains(pointer) == false {
             previousDashboardFrame = nil
@@ -853,7 +915,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func isOverShelf(_ pointer: CGPoint) -> Bool {
         let layout = presentation.layout
         guard layout.mode == .dashboard, presentation.utility == .shelf, layout.frame.contains(pointer) else { return false }
-        let bottom = layout.frame.minY + IslandPresentation.bottomPadding + IslandPresentation.controlsHeight
+        let bottom = layout.frame.minY + IslandPresentation.bottomPadding + IslandPresentation.controlsHeight + presentation.askSpace
         let height = IslandPresentation.shelfHeight + IslandPresentation.sectionSpacing * 1.5
         return pointer.y > bottom && pointer.y <= bottom + height
     }
@@ -863,7 +925,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func closeShelfPeek(pointer: CGPoint, now: TimeInterval) {
         let frame = presentation.layout.frame
         let onControls = frame.contains(pointer)
-            && pointer.y <= frame.minY + IslandPresentation.bottomPadding + IslandPresentation.controlsHeight
+            && pointer.y <= frame.minY + IslandPresentation.bottomPadding + IslandPresentation.controlsHeight + presentation.askSpace
         guard presentation.shelfPeeking, !onControls, !isOverShelf(pointer), NSEvent.pressedMouseButtons == 0 else {
             leftShelfAt = nil
             return
@@ -919,6 +981,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stopWatchingForClicksAway()
         }
 
+        if mode == .dashboard {
+            presentation.updateDashboardActivity(playing: spotify.track?.playing == true, sports: sports,
+                                                 calendar: calendar, timers: timers, jobs: jobs)
+        }
         glances.barIsFree = mode == .compact
         spotify.isWatched = mode == .dashboard
         guard let layout = panelLayout(for: mode) else { return }
@@ -928,8 +994,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let animated = animate && visible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             if mode != previousLayout.mode {
                 pointerChangedAt = ProcessInfo.processInfo.systemUptime
+                // Keep menu bar status items from intercepting clicks in the dashboard header.
+                panel.level = mode == .dashboard ? NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1) : .statusBar
                 if mode == .dashboard {
-                    // The app's menu bar icon is beneath the corner buttons, and shouldn't take their clicks.
                     panel.orderFrontRegardless()
                     calendar.sync(after: 10)
                     devices.refresh(after: 20)
@@ -971,6 +1038,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let shown = sports.barGames.prefix(2)
         let others = otherItems
         if spotify.track != nil {
+            if shown.isEmpty && others.isEmpty { return ([.artwork], [.transport]) }
             let games = shown.map { CompactItem.game($0.id) }
             // A question from an agent keeps its place on the bar, ahead of the second score.
             let asking = jobs.foremost?.state == .needsYou ? Array(others.prefix(1)) : []
@@ -1000,7 +1068,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let top = screen.frame.maxY
         let center: CGFloat
         let cameraWidth: CGFloat
-        let barHeight: CGFloat
+        var barHeight: CGFloat
         if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
            right.minX > left.maxX {
             cameraWidth = right.minX - left.maxX + 4
@@ -1012,6 +1080,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             barHeight = 30
         }
 
+        if mode == .dashboard { barHeight += 4 }
         let hasMusic = spotify.track != nil
         let items = compactItems
         // A level or device borrows the right side, or the music's side of an alert.
@@ -1064,7 +1133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             contentHeight = height + IslandPresentation.bottomPadding
         case .dashboard:
             let available = top - screen.visibleFrame.minY - barHeight - 12
-            (sportsHeight, contentHeight) = dashboardSize(available: available, hasMusic: hasMusic)
+            (sportsHeight, contentHeight) = dashboardSize(available: available, hasMusic: presentation.showsMusic(spotify.track))
         }
         let grip: CGFloat = mode == .compact && items.leading.isEmpty && trailing.isEmpty ? 5 : 0
         let height = barHeight + contentHeight + grip
@@ -1081,7 +1150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func dashboardSize(available: CGFloat, hasMusic: Bool) -> (CGFloat, CGFloat) {
         let spacing = IslandPresentation.sectionSpacing
-        let calendarHeight = CalendarPane.height(calendar, isOpen: presentation.utility == .agenda, day: presentation.agendaDay,
+        let calendarHeight = CalendarPane.height(calendar, activeOnly: !presentation.showsAll, isOpen: presentation.utility == .agenda, day: presentation.agendaDay,
                                                  expanded: presentation.openEvent)
         if presentation.utility == .mirror {
             let meetingHeight = calendar.rows.isEmpty ? 0 : calendarHeight + spacing
@@ -1100,17 +1169,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return height + (heights.max() ?? 0)
         } + IslandPresentation.gameSpacing * CGFloat(max(0, games.count - 1))
         let timerHeight = presentation.timerSetupOpen ? IslandPresentation.timerSetupHeight
-            : (!presentation.enabled(.timers) || timers.session == nil ? 0 : IslandPresentation.activityHeight)
-        let hasBatteries = glances.showsDevices && !devices.visible.isEmpty
-        let fixedHeight = IslandPresentation.controlsHeight + IslandPresentation.bottomPadding
+            : (presentation.showsTimer(timers) ? IslandPresentation.activityHeight : 0)
+        let jobCount = presentation.dashboardJobs(jobs).count
+        let hasBatteries = presentation.showsAll && glances.showsDevices && !devices.visible.isEmpty
+        // Each section includes trailing spacing except the last one.
+        let controls = presentation.showsAll ? IslandPresentation.controlsHeight + spacing + presentation.askSpace : 0
+        let sections = controls
             + (hasMusic ? IslandPresentation.musicHeight + spacing : 0)
             + (calendarHeight == 0 ? 0 : calendarHeight + spacing)
-            + (jobs.shown.isEmpty ? 0 : IslandPresentation.jobsHeight(jobs.visible.count) + spacing)
+            + (jobCount == 0 ? 0 : IslandPresentation.jobsHeight(jobCount) + spacing)
             + (timerHeight == 0 ? 0 : timerHeight + spacing)
             + presentation.quietSetupSpace
             + (hasBatteries ? BatteryStrip.height + spacing : 0)
             + (presentation.utility == .shelf ? IslandPresentation.shelfHeight + spacing : 0)
-            + (games.isEmpty ? (sports.nextGame == nil ? 0 : IslandPresentation.nextGameHeight + spacing) : spacing)
+            + (games.isEmpty ? 0 : spacing)
+            + (presentation.showsAll && sports.nextGame != nil ? IslandPresentation.nextGameHeight + spacing : 0)
+        let fixedHeight = IslandPresentation.bottomPadding + max(0, sections - spacing)
         let hiddenRows = presentation.hiddenOpen ? HiddenItems.all(calendar: calendar, jobs: jobs, sports: sports,
                                                                   devices: devices, glances: glances).count : 0
         let sportsHeight = min(rows, max(0, available - fixedHeight - IslandPresentation.hiddenListHeight(hiddenRows)))

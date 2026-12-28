@@ -42,15 +42,15 @@ d.spotify.track = .preview; d.sports.starred = [g[0].id, g[1].id]; d.syncPanel()
       at = CGPoint(x: -9000, y: 0); await wait(0.4); at = CGPoint(x: p.layout.frame.maxX - 20, y: p.layout.frame.midY); await wait(0.6); ok(p.layout.mode == .dashboard, "coming back opens it as usual"); at = CGPoint(x: -9000, y: 0); await wait(0.8)
       d.jobs.jobs = [Job(id: "j", source: .claude, title: "job", startedAt: .now, updatedAt: .now)]; d.sports.liveGames = g; d.calendar.meeting = UpcomingMeeting(id: "m", title: "Design review", start: Date().addingTimeInterval(200), location: nil, joinURL: nil); d.syncPanel(); await wait(0.4)
       // shelf
-      @MainActor func icon() -> CGPoint { let f = p.layout.frame; return CGPoint(x: f.minX + 44, y: f.minY + 28) }
-      @MainActor func open() async { at = CGPoint(x: small.midX, y: small.midY); await wait(0.6); at = icon(); await wait(0.1); d.panel!.contentView.map { ($0 as! IslandHost).rootView.peekShelf() }; await wait(0.5) }
+      @MainActor func icon() -> CGPoint { let f = p.layout.frame; return CGPoint(x: f.minX + 44, y: f.minY + p.askSpace + 28) }
+      @MainActor func open() async { at = CGPoint(x: small.midX, y: small.midY); await wait(0.6); if !p.showsAll { d.toggleDashboardDetails(); await wait(0.4) }; at = icon(); await wait(0.1); d.panel!.contentView.map { ($0 as! IslandHost).rootView.peekShelf() }; await wait(0.5) }
       await open(); let top = p.layout.frame.maxY
       ok(p.utility == .shelf && p.shelfPeeking && d.isOverShelf(at), "peeking opens the Shelf under the pointer"); await wait(1.2); ok(p.utility == .shelf, "it stays while the pointer is on it")
       at = icon(); await wait(1); ok(p.utility == .shelf, "it stays on the bottom row")
       let games = CGPoint(x: small.midX, y: top - 110)
-      at = games; await wait(0.2); at = CGPoint(x: small.midX, y: p.layout.frame.minY + 90); await wait(0.6); ok(p.utility == .shelf, "a brief slip off doesn't close it")
+      at = games; await wait(0.2); at = CGPoint(x: small.midX, y: p.layout.frame.minY + p.askSpace + 90); await wait(0.6); ok(p.utility == .shelf, "a brief slip off doesn't close it")
       at = games; await wait(0.8); ok(p.utility == nil && p.layout.mode == .dashboard, "moving off closes the Shelf, not the island")
-      at = icon(); await open(); at = CGPoint(x: at.x, y: p.layout.frame.minY + 90); d.panel!.mousePressed?(); at = games; await wait(1); ok(p.utility == .shelf && !p.shelfPeeking, "clicking in it keeps it open")
+      at = icon(); await open(); at = CGPoint(x: at.x, y: p.layout.frame.minY + p.askSpace + 90); d.panel!.mousePressed?(); at = games; await wait(1); ok(p.utility == .shelf && !p.shelfPeeking, "clicking in it keeps it open")
       d.setUtility(nil); d.setUtility(.shelf); await wait(1); ok(p.utility == .shelf, "opened with a click, it stays")
       d.setUtility(nil); await open(); d.updateShelfDrag(true); d.updateShelfDrag(false); at = games; await wait(1); ok(p.utility == .shelf, "dropping something keeps it open")
       d.setUtility(nil); await open(); at = CGPoint(x: -9000, y: 0); await wait(1); ok(p.layout.mode == .compact && p.utility == nil && !p.shelfPeeking, "leaving the island closes everything")
@@ -79,7 +79,13 @@ d.spotify.track = .preview; d.sports.starred = [g[0].id, g[1].id]; d.syncPanel()
       await opens(CGPoint(x: cam, y: e.maxY), true, "top middle of the screen opens an empty island"); await opens(CGPoint(x: cam, y: e.midY), true, "under the camera"); await opens(CGPoint(x: e.minX + 1, y: e.maxY), true, "top left corner"); await opens(CGPoint(x: e.maxX - 1, y: e.maxY), true, "top right corner")
       await opens(CGPoint(x: e.minX - 10, y: e.maxY), true, "just beside it"); await opens(CGPoint(x: cam, y: e.minY - 6), true, "just below it"); await opens(CGPoint(x: e.minX - 16, y: e.maxY), false, "not farther out"); await opens(CGPoint(x: cam, y: e.minY - 12), false, "not farther down"); await opens(CGPoint(x: cam, y: e.maxY + 40), false, "not from a display above")
       await away(); let c1 = changes; at = CGPoint(x: cam, y: e.maxY); await wait(0.05); at = CGPoint(x: -9000, y: 0); await wait(0.5); ok(changes == c1, "flying past doesn't open it")
-      d.spotify.track = .preview; d.syncPanel(); await away(); let mf = p.layout.musicControlsFrame; await opens(CGPoint(x: mf.midX, y: mf.midY), false, "resting on pause doesn't open it"); await opens(CGPoint(x: mf.midX, y: mf.maxY), true, "the top edge above pause does")
+      d.spotify.track = .preview; d.syncPanel(); await away()
+      let mf = p.layout.musicControlsFrame, art = p.layout.artworkFrame
+      ok(art.maxX < cam - p.layout.cameraWidth / 2 && mf.minX > cam + p.layout.cameraWidth / 2, "artwork left and transport right")
+      await opens(CGPoint(x: art.midX, y: art.midY), false, "artwork stays clickable")
+      await opens(CGPoint(x: mf.minX + 13, y: mf.midY), false, "resting on pause doesn't open it")
+      await opens(CGPoint(x: mf.maxX - 13, y: mf.midY), false, "resting on next doesn't open it")
+      await opens(CGPoint(x: mf.midX, y: mf.maxY), true, "the top edge above playback controls opens it")
       d.timers.session = .init(kind: .focus, deadline: nil, pausedSeconds: 300); d.syncPanel(); await away(); let tf2 = p.layout.timerControlFrame; at = CGPoint(x: tf2.midX, y: tf2.midY); await wait(0.5); (d.panel!.contentView as! IslandHost).rootView.endTimer(); await wait(0.2); at.y = p.layout.frame.maxY; await wait(0.6); ok(p.layout.mode == .compact, "after ending a timer, the top edge doesn't open it until you leave")
       d.spotify.track = nil; d.syncPanel(); await away()
       _ = (watch, w2); print("failures:", fails); exit(Int32(fails))

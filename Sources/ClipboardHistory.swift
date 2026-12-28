@@ -69,9 +69,12 @@ final class ClipboardHistory: ObservableObject {
         self.timer = timer
     }
 
+    var enteringCredentials: () -> Bool = { false }
+
     private func check() {
         guard pasteboard.changeCount != seen else { return }
         seen = pasteboard.changeCount
+        guard !enteringCredentials() else { return }
         // Copying from the island would otherwise rearrange items under the pointer.
         guard seen != IslandShelf.ownCopy[pasteboard.name] else { return }
         let types = Set((pasteboard.types ?? []).map(\.rawValue))

@@ -24,6 +24,9 @@ import SwiftUI
     let part = Int(CommandLine.arguments[2])!; var count = 0
     @MainActor func snap(_ n: String, _ mode: IslandPresentation.Mode) async {
       count += 1; if count % 4 != part { return }
+      if mode == .dashboard {
+        d.presentation.updateDashboardActivity(playing: d.spotify.track?.playing == true, sports: d.sports, calendar: d.calendar, timers: d.timers, jobs: d.jobs)
+      }
       var l = d.panelLayout(for: mode)!; let H = l.frame.height
       d.presentation.updateLayout(l, animated: false); d.presentation.canvasFrame = l.frame
       let W = l.frame.width + 60
@@ -46,7 +49,7 @@ import SwiftUI
       d.sports.liveGames=[g1,g2]; d.sports.latestPlays=[g1.id: playA]; await snap("05-dash-music-games", .dashboard)
       d.calendar.meeting=meet; d.timers.session=timer; d.sports.liveGames=[g1,g2,g3]; await snap("06-dash-full", .dashboard)
       d.calendar.meeting=nil; d.timers.session=nil; d.sports.liveGames=[g1,g2]; d.presentation.catchUpGameID=g1.id; await snap("07-dash-catchup", .dashboard)
-      d.presentation.catchUpGameID=nil; d.sports.liveGames=[]; d.presentation.timerSetupOpen=true; await snap("08-dash-timer-setup", .dashboard)
+      d.presentation.showsAll=true; d.presentation.catchUpGameID=nil; d.sports.liveGames=[]; d.presentation.timerSetupOpen=true; await snap("08-dash-timer-setup", .dashboard)
       d.presentation.timerSetupOpen=false; d.presentation.utility = .shelf; await snap("09-dash-shelf-empty", .dashboard)
       d.shelf.add([URL(fileURLWithPath: "/Users/Shared/Quarterly report final.pdf"), URL(string: "https://www.figma.com/file")!, URL(fileURLWithPath: "/Users/Shared/IMG_2041.png")]); await snap("10-dash-shelf", .dashboard)
       reset(); d.presentation.utility = .mirror; d.mirror.state = .denied; await snap("11-mirror-denied", .dashboard)

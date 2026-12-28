@@ -60,6 +60,8 @@ With one live game, the home team and score appear left of the camera and the aw
   <a href="docs/images/dashboard.jpg"><img src="docs/images/dashboard.jpg" width="554" alt="Expanded dashboard with Spotify, a Zoom meeting, Liverpool versus Manchester United and Thunder versus Pistons"></a>
 </p>
 
+Hover to see playing music, live games, current meetings, active timers and running jobs. Click the down arrow in the upper-left corner for upcoming events, device batteries, tools and Quick Ask. Click the up arrow in the same corner to return to active items. Match Island remembers this choice when the notch closes and when the app restarts. When nothing is active, the full dashboard opens automatically and the arrow stays hidden until activity resumes.
+
 **Pin** the dashboard to keep it open when the pointer leaves. Hover over a row and click **×** to hide it. Open **Show hidden** and choose **Restore** to bring it back.
 
 <p align="center">
@@ -78,6 +80,29 @@ The island shows one alert at a time. In order of priority, it shows a meeting s
 Hover over an alert to hold it open. Click anywhere outside it, or **×**, to close it early. In the dashboard, Spotify stays at the top and the most urgent activity moves up beneath it.
 
 </details>
+
+## Quick Ask
+
+Expand the island, click the down arrow and click the sparkles beside the question box, or open **Settings → Quick Ask**. Choose a provider and enter its model ID. The app remembers a separate model for each provider.
+
+- **ChatGPT** — Click **Continue with ChatGPT**, authorize Match Island in your browser, and return to Quick Ask to pick a model. [OpenAI’s sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) requires an eligible account and permission to use your ChatGPT plan. Usage counts toward your plan or credits. Use **Sign Out** to disconnect.
+- **OpenRouter** — Click **Sign in with OpenRouter** and approve the connection in your browser. Enter a model ID such as `openai/gpt-4.1-mini`. OpenRouter credits are separate from your chat subscription. Manual keys are under **Advanced**.
+- **OpenAI API, Claude, or Gemini** — For direct API access, enter the provider’s key and click **Save Key**. API usage can incur charges separately from a chat subscription. Select **ChatGPT** for ChatGPT plan access.
+- **Ollama** — Run [Ollama locally](https://docs.ollama.com/api/openai-compatibility) on port 11434 and enter an installed model name. No API key is needed for the local endpoint.
+
+Keep the Quick Ask settings page open during browser sign-in. The browser returns to a temporary callback on this Mac. Sign-in times out after five minutes.
+
+Click the field, type up to 500 characters, and press **Return** or click the arrow. Quick Ask handles each question independently.
+
+Each question goes directly to your selected model with a brief answer instruction and your local date, time and time zone. No prior messages are included. ChatGPT and OpenAI API requests offer native web search on every turn. The model decides whether to search. Availability and charges depend on your model and plan. Quick Ask displays the full answer and any returned source links. Provider errors appear directly. OpenRouter and Ollama receive standard chat requests. Match Island sends no questions to a separate search service.
+
+Click **×** to cancel or clear, or press **Escape** while editing. Closing the dashboard clears the question and reply. The box stays hidden during Mirror mode. Turn off **Show Quick Ask** to remove it entirely.
+
+Credentials are saved per provider in macOS Keychain with synchronization disabled. Each checkout uses a separate ChatGPT Keychain entry and registration. The build generates a random identifier in the ignored `.build/installation-id` file. Rebuilding keeps the same identifier. A fresh clone or removing that file requires a new sign-in. The identifier alone cannot authorize requests. Do not share your macOS account, Keychain, or local build folder.
+
+If macOS asks whether Match Island can access its Quick Ask item, choose **Always Allow** to remember access for that item in your macOS account. A different signing identity, a new Keychain item or a locked Keychain can prompt again. To revoke a connection, remove its authorization in ChatGPT settings.
+
+**Remove Local Key** deletes the selected provider’s local credential. Revoke the key with the provider to disable it elsewhere. Match Island skips clipboard capture while Quick Ask settings are visible. A remote provider may retain submitted questions under its own policy.
 
 ## Live sports
 
@@ -149,7 +174,7 @@ Follow a team or an individual game to get a reminder ten minutes before it star
   <a href="docs/images/pregame.jpg"><img src="docs/images/pregame.jpg" width="510" alt="Thunder versus Pistons starts in ten minutes on ESPN and ABC"></a>
 </p>
 
-League-wide follows skip pregame reminders. With no live games, the dashboard shows your next game within the coming week. Open a pregame page to check recent form, venue and broadcast details.
+League-wide follows skip pregame reminders. Click the down arrow to see your next game within the coming week. Open a pregame page to check recent form, venue and broadcast details.
 
 <details>
 <summary><strong>Which plays trigger a score alert?</strong></summary>
@@ -170,7 +195,7 @@ Close finishes cover the last two minutes of the fourth quarter or overtime, inc
 
 ## Spotify
 
-Play a track in **Spotify for Mac** and allow the Automation prompt. Click play or pause beside the camera. Hover to skip tracks or drag the progress bar to seek. Click the cover or track name to bring Spotify forward.
+Play a track in **Spotify for Mac** and allow the Automation prompt. When only Spotify is showing, the cover and playback bars sit left of the camera, with play/pause and next track on the right. With other activities, play/pause stays beside the cover. Hover to see all playback controls. Click the timeline to jump to a position, or drag to preview a time and release to seek. Click the cover or track name to bring Spotify forward.
 
 <p align="center">
   <a href="docs/images/player.jpg"><img src="docs/images/player.jpg" width="850" alt="Two tracks showing how the album cover changes the player glow and progress bar from pink to teal"></a>
@@ -399,7 +424,9 @@ The harness uses isolated preferences, sample events and offscreen windows. Timi
 <details>
 <summary><strong>Local signing and macOS compatibility</strong></summary>
 
-[build.sh](build.sh) signs the local app with an identifier-based requirement so permissions can survive rebuilds. Another local program could claim that identifier. Use certificate-based signing before distributing the app.
+For stable local signing across rebuilds, keep the same signing certificate and private key in your Mac’s Keychain. Put the certificate’s 40-character SHA-1 fingerprint from `security find-identity -p codesigning` in `.build/signing-identity` on its own line. This ignored file contains only a certificate identifier. Never put a private key in the checkout. [build.sh](build.sh) uses the configured identity for the app and helper, verifies the app signature, and stops if the certificate is unavailable.
+
+A checkout without this file uses ad hoc signing. Rebuilding an ad hoc app can cause macOS to ask for permission again. Keep both `.build/signing-identity` and `.build/installation-id` when cleaning build products. Local self-signed identities are for development on your own Mac. Use Developer ID signing and notarization for distribution.
 
 Brightness control uses the private DisplayServices framework. If a macOS update removes the required functions, the keys fall back to macOS.
 

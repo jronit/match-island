@@ -18,7 +18,7 @@ struct IslandSettings: View {
     }
 
     enum Section: String, CaseIterable, Identifiable {
-        case games = "Games", music = "Music", meetings = "Meetings"
+        case ask = "Quick Ask", games = "Games", music = "Music", meetings = "Meetings"
         case levels = "Volume & Brightness", devices = "Headphones & Battery"
         case timers = "Timers", shelf = "Shelf", mirror = "Mirror", jobs = "Coding Agents"
         case quiet = "Do Not Disturb", general = "General"
@@ -26,6 +26,7 @@ struct IslandSettings: View {
         var id: String { rawValue }
         var icon: String {
             switch self {
+            case .ask: "sparkles"
             case .games: "sportscourt"
             case .music: "music.note"
             case .meetings: "calendar"
@@ -47,7 +48,7 @@ struct IslandSettings: View {
                 get: { presentation.settingsSection },
                 set: { if let section = $0 { presentation.settingsSection = section } }
             )) {
-                SwiftUI.Section { ForEach([Section.games, .music, .meetings], content: sidebarRow) }
+                SwiftUI.Section { ForEach([Section.games, .music, .meetings, .ask], content: sidebarRow) }
                 SwiftUI.Section { ForEach([Section.levels, .devices], content: sidebarRow) }
                 SwiftUI.Section { ForEach([Section.timers, .shelf, .mirror, .jobs, .quiet], content: sidebarRow) }
                 SwiftUI.Section { sidebarRow(.general) }
@@ -69,6 +70,7 @@ struct IslandSettings: View {
     @ViewBuilder private var detail: some View {
         let section = presentation.settingsSection
         switch section {
+        case .ask: QuickAskSettings(ask: presentation.ask)
         case .games:
             VStack(spacing: 0) {
                 Toggle("Show Games", isOn: presentation.binding(for: .games))
@@ -171,7 +173,7 @@ struct IslandSettings: View {
                 }
             }
             Toggle("Allow Meeting Alerts", isOn: Binding(get: { quiet.allowsMeetings }, set: quiet.setAllowsMeetings))
-        case .games, .general, .meetings: EmptyView()
+        case .games, .general, .meetings, .ask: EmptyView()
         }
     }
 
