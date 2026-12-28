@@ -92,6 +92,14 @@ final class UpcomingGames {
         defaults.set(closedAt, forKey: Self.closedKey)
     }
 
+    func stop() {
+        loading?.cancel()
+        ticking?.cancel()
+        ticking = nil
+        next = nil
+        closed = nil
+    }
+
     /// Reloads schedules now and every half hour.
     func refresh() {
         loading?.cancel()
@@ -129,6 +137,7 @@ final class UpcomingGames {
     }
 
     func update(at now: Date) {
+        guard sports.enabled else { return }
         let games = upcoming(at: now)
         let chosen = games.filter { isChosen($0) }
         let soon = chosen.first { $0.startsAt.timeIntervalSince(now) < 2 * 86_400 }

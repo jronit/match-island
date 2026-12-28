@@ -33,6 +33,7 @@ final class IslandTimers: ObservableObject {
     @Published private(set) var justFinished = false
     private let defaults: UserDefaults?
     private let key = "activities.timer"
+    var soundEnabled = true
     private var deadlineTask: Task<Void, Never>?
 
     init(defaults: UserDefaults? = .standard) {
@@ -74,7 +75,7 @@ final class IslandTimers: ObservableObject {
         guard let session else { return }
         update(TimerSession(kind: session.kind, deadline: nil, pausedSeconds: 0))
         justFinished = true
-        NSSound.beep()
+        if soundEnabled { NSSound.beep() }
     }
 
     private func update(_ session: TimerSession?) {

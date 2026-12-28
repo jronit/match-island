@@ -4,25 +4,39 @@ import SwiftUI
 struct IslandSettings: View {
     @ObservedObject var sports: LiveSports
     @ObservedObject var calendar: MeetingCalendar
-    let quiet: DoNotDisturb
-    let clipboard: ClipboardHistory
-    let keys: SystemKeys
-    let glances: SystemGlances
+    @ObservedObject var quiet: DoNotDisturb
+    @ObservedObject var clipboard: ClipboardHistory
+    @ObservedObject var keys: SystemKeys
+    @ObservedObject var glances: SystemGlances
     @ObservedObject var presentation: IslandPresentation
     let setVisibility: (Bool) -> Void
     let quit: () -> Void
     @StateObject private var directory = TeamLists()
 
+    enum GamesPage: String, CaseIterable {
+        case board = "Games", following = "Following", alerts = "Score Alerts"
+    }
+
     enum Section: String, CaseIterable, Identifiable {
-        case games = "Games", following = "Following", general = "General", meetings = "Meetings", alerts = "Score Alerts"
+        case games = "Games", music = "Music", meetings = "Meetings"
+        case levels = "Volume & Brightness", devices = "Headphones & Battery"
+        case timers = "Timers", shelf = "Shelf", mirror = "Mirror", jobs = "Coding Agents"
+        case quiet = "Do Not Disturb", general = "General"
+
         var id: String { rawValue }
         var icon: String {
             switch self {
             case .games: "sportscourt"
-            case .following: "star"
-            case .general: "gearshape"
+            case .music: "music.note"
             case .meetings: "calendar"
-            case .alerts: "bell"
+            case .levels: "speaker.wave.2"
+            case .devices: "headphones"
+            case .timers: "timer"
+            case .shelf: "tray"
+            case .mirror: "camera"
+            case .jobs: "terminal"
+            case .quiet: "moon"
+            case .general: "gearshape"
             }
         }
     }
@@ -33,22 +47,16 @@ struct IslandSettings: View {
                 get: { presentation.settingsSection },
                 set: { if let section = $0 { presentation.settingsSection = section } }
             )) {
-                SwiftUI.Section { ForEach([Section.games, .following], content: sidebarRow) }
-                SwiftUI.Section { ForEach([Section.general, .meetings, .alerts], content: sidebarRow) }
+                SwiftUI.Section { ForEach([Section.games, .music, .meetings], content: sidebarRow) }
+                SwiftUI.Section { ForEach([Section.levels, .devices], content: sidebarRow) }
+                SwiftUI.Section { ForEach([Section.timers, .shelf, .mirror, .jobs, .quiet], content: sidebarRow) }
+                SwiftUI.Section { sidebarRow(.general) }
             }
-            .navigationSplitViewColumnWidth(min: 170, ideal: 180, max: 220)
+            .navigationSplitViewColumnWidth(min: 208, ideal: 220, max: 260)
             .toolbar(removing: .sidebarToggle)
         } detail: {
-            switch presentation.settingsSection {
-            case .games: GamesBoard(sports: sports, path: $presentation.gamesPath)
-            case .following:
-                FollowingPage(sports: sports, directory: directory, path: $presentation.followingPath)
-            case .general:
-                GeneralPage(clipboard: clipboard, keys: keys, glances: glances, presentation: presentation,
-                            setVisibility: setVisibility, quit: quit)
-            case .meetings: MeetingsPage(calendar: calendar, quiet: quiet)
-            case .alerts: ScoreAlertsPage(sports: sports)
-            }
+            detail
+                .toggleStyle(.switch)
         }
         .toolbar {
             // Pages without toolbar controls keep the same toolbar height, so the sidebar never shifts.
@@ -56,6 +64,115 @@ struct IslandSettings: View {
         }
         .frame(minWidth: 690, minHeight: 455)
         .preferredColorScheme(.dark)
+    }
+
+    @ViewBuilder private var detail: some View {
+        let section = presentation.settingsSection
+        switch section {
+        case .games:
+            VStack(spacing: 0) {
+                Toggle("Show Games", isOn: presentation.binding(for: .games))
+                    .padding(.horizontal, 20).padding(.vertical, 12)
+                if presentation.enabled(.games) {
+                    Picker("Games", selection: $presentation.gamesPage) {
+                        ForEach(GamesPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .labelsHidden().pickerStyle(.segmented)
+                    .padding(.horizontal, 20).padding(.bottom, 12)
+                    Divider()
+                    switch presentation.gamesPage {
+                    case .board: GamesBoard(sports: sports, path: $presentation.gamesPath)
+                    case .following: FollowingPage(sports: sports, directory: directory, path: $presentation.followingPath)
+                    case .alerts: ScoreAlertsPage(sports: sports)
+                    }
+                } else {
+                    Text("Your followed teams, leagues, and alert settings are saved.")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+            }
+            .navigationTitle("Games")
+        case .general:
+            GeneralPage(presentation: presentation, setVisibility: setVisibility, quit: quit)
+        case .meetings: MeetingsPage(calendar: calendar, quiet: quiet)
+        default:
+            Form {
+                featureSettings(section)
+            }
+            .formStyle(.grouped)
+            .navigationTitle(section.rawValue)
+        }
+    }
+
+    @ViewBuilder private func featureSettings(_ section: Section) -> some View {
+        switch section {
+        case .music:
+            SwiftUI.Section {
+                Toggle("Show Spotify", isOn: presentation.binding(for: .music))
+                Picker("Hide Paused Spotify", selection: $presentation.pauseMinutes) {
+                    Text("Immediately").tag(0)
+                    ForEach([1, 2, 5, 10, 15, 30, 60], id: \.self) { minutes in
+                        Text(minutes == 1 ? "After 1 minute" : "After \(minutes) minutes").tag(minutes)
+                    }
+                }
+                .disabled(!presentation.enabled(.music))
+            } footer: {
+                Text("When Spotify is hidden, scores can use both sides of the notch.")
+            }
+        case .levels:
+            SwiftUI.Section {
+                Toggle("Show Volume & Brightness", isOn: Binding(get: { keys.enabled }, set: keys.setEnabled))
+                if keys.enabled && !keys.allowed {
+                    LabeledContent("Accessibility access required") {
+                        Button("Allow Access…", action: keys.requestAccess)
+                    }
+                }
+            } footer: {
+                Text("Display volume and brightness changes in the island instead of the macOS pop-up.")
+            }
+        case .devices:
+            Toggle(isOn: Binding(get: { glances.showsDevices }, set: glances.setShowsDevices)) {
+                Text("Show Headphones & Battery")
+                Text("Show connected wireless headphones and warn when this Mac, a mouse, or a keyboard reaches 20% battery.")
+            }
+        case .shelf:
+            Toggle("Show Shelf", isOn: presentation.binding(for: .shelf))
+            Toggle(isOn: Binding(get: { clipboard.enabled }, set: clipboard.setEnabled)) {
+                Text("Clipboard History")
+                Text("Keep your last \(ClipboardHistory.limit) copies in the Shelf until you quit. Skips anything marked private, such as passwords.")
+            }
+            .disabled(!presentation.enabled(.shelf))
+        case .timers:
+            Toggle(isOn: presentation.binding(for: .timers)) {
+                Text("Show Timers")
+                Text("Start timers and focus sessions from the island. Existing timers keep counting while hidden, without alerts.")
+            }
+        case .mirror:
+            Toggle(isOn: presentation.binding(for: .mirror)) {
+                Text("Show Mirror")
+                Text("Use the camera for a quick preview. The camera turns on only when you open the mirror.")
+            }
+        case .jobs:
+            Toggle(isOn: presentation.binding(for: .jobs)) {
+                Text("Show Coding Agents")
+                Text("Show jobs, approval requests, and completed commands from connected coding tools.")
+            }
+        case .quiet:
+            Toggle("Do Not Disturb", isOn: Binding(get: { quiet.isOn }, set: {
+                if $0 { quiet.turnOn(.open) } else { quiet.turnOff() }
+            }))
+            if quiet.isOn {
+                LabeledContent("Duration") {
+                    Menu(quiet.summary) {
+                        ForEach(DoNotDisturb.Length.allCases, id: \.self) { length in
+                            Button(length.title) { quiet.turnOn(length) }
+                        }
+                    }
+                }
+            }
+            Toggle("Allow Meeting Alerts", isOn: Binding(get: { quiet.allowsMeetings }, set: quiet.setAllowsMeetings))
+        case .games, .general, .meetings: EmptyView()
+        }
     }
 
     private func sidebarRow(_ section: Section) -> some View {
@@ -69,9 +186,6 @@ struct IslandSettings: View {
 }
 
 private struct GeneralPage: View {
-    @ObservedObject var clipboard: ClipboardHistory
-    @ObservedObject var keys: SystemKeys
-    @ObservedObject var glances: SystemGlances
     @ObservedObject var presentation: IslandPresentation
     let setVisibility: (Bool) -> Void
     let quit: () -> Void
@@ -105,31 +219,6 @@ private struct GeneralPage: View {
                 if let loginError { Text(loginError).foregroundStyle(.red) }
             }
             Section {
-                Toggle(isOn: Binding(get: { presentation.scoresOnRight }, set: { presentation.scoresOnRight = $0 })) {
-                    Text("Scores on the Right")
-                    Text("Keep live scores right of the camera, beside agents and timers. Playing Spotify still moves them there.")
-                }
-            }
-            Section {
-                Toggle(isOn: Binding(get: { clipboard.enabled }, set: clipboard.setEnabled)) {
-                    Text("Clipboard History")
-                    Text("Keep your last \(ClipboardHistory.limit) copies in the Shelf until you quit. Skips anything marked private, such as passwords.")
-                }
-            }
-            Section {
-                if keys.allowed {
-                    Toggle(isOn: Binding(get: { keys.enabled }, set: keys.setEnabled)) { keysLabel }
-                } else {
-                    LabeledContent {
-                        Button("Allow Access…", action: keys.requestAccess)
-                    } label: { keysLabel }
-                }
-                Toggle(isOn: Binding(get: { glances.showsDevices }, set: glances.setShowsDevices)) {
-                    Text("Headphones and Battery")
-                    Text("Show wireless headphones while they’re connected, and this Mac, a mouse, or a keyboard once it’s down to 20%.")
-                }
-            }
-            Section {
                 HStack {
                     Button("Reveal in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
@@ -146,12 +235,6 @@ private struct GeneralPage: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             loginStatus = SMAppService.mainApp.status
         }
-    }
-
-    @ViewBuilder private var keysLabel: some View {
-        Text("Volume and Brightness")
-        Text(keys.allowed ? "Show them in the island instead of the macOS pop-up."
-             : "Show them in the island instead of the macOS pop-up. Needs Accessibility access to handle those keys.")
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
@@ -181,14 +264,13 @@ private struct MeetingsPage: View {
     var body: some View {
         Form {
             Section {
-                if calendar.hasAccess {
-                    Toggle(isOn: Binding(get: { calendar.enabled }, set: calendar.setEnabled)) { label }
-                } else {
+                Toggle(isOn: Binding(get: { calendar.enabled }, set: calendar.setEnabled)) { label }
+                if calendar.enabled && !calendar.hasAccess {
                     LabeledContent {
                         Button(calendar.needsSystemSettings ? "Calendar Access…" : "Connect Calendar",
                                action: calendar.connect)
                             .disabled(calendar.requestingAccess)
-                    } label: { label }
+                    } label: { Text("Calendar access required") }
                 }
             }
             if calendar.hasAccess, calendar.enabled {

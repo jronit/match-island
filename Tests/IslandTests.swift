@@ -73,16 +73,36 @@ import SwiftUI
       c1.finished = false; d.jobs.jobs = [c1]; forceHover = true; (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1)); await click(w, CGPoint(x: f.width - IslandPresentation.contentInset + 8, y: f.height - bar0 - 18)); ok(d.jobs.hiddenJobs.count == 1, "its x still only hides it"); d.jobs.hiddenJobs.forEach(d.jobs.showHidden)
       // slots
       d.alerts.current = nil; forceHover = false; d.jobs.jobs = []; d.sports.starred = []; let t = Track.preview; let x3 = game("3")
-      @MainActor func slots() -> String { let c = d.compactItems; func n(_ i: CompactItem) -> String { if case .game(let id) = i { return "g" + id.suffix(1) }; if i.isTimer { return "timer" }; return "\(i)" }; return c.leading.map(n).joined(separator: " ") + " | " + c.trailing.map(n).joined(separator: " ") }
+      @MainActor func slots() -> String { let c = d.compactItems; func n(_ i: CompactItem) -> String { if case .game(let id) = i { return "g" + id.suffix(1) }; if case .team(let id, let home) = i { return (home ? "home" : "away") + id.suffix(1) }; if i.isTimer { return "timer" }; return "\(i)" }; return c.leading.map(n).joined(separator: " ") + " | " + c.trailing.map(n).joined(separator: " ") }
       @MainActor func expect(_ e: String, _ n: String) { ok(slots() == e, n + " (" + slots() + ")") }
       @MainActor func set(_ music: Bool, _ g: [SportsGame], job js: [Job] = [], timer: Bool = false, meet: Bool = false) { d.spotify.track = music ? t : nil; d.sports.liveGames = g; d.jobs.jobs = js; d.timers.session = timer ? .init(kind: .focus, deadline: Date().addingTimeInterval(600), pausedSeconds: 0) : nil; d.calendar.meeting = meet ? m : nil }
       let run = job("r", .command); var ask = job("q"); ask.requests = [.init(subagent: nil, text: "q", askedAt: .now)]
       set(false, []); expect(" | ", "nothing"); set(true, []); expect("music | ", "Spotify alone"); set(true, [a]); expect("music | g1", "Spotify and a game: the score moves right")
       set(true, [a, b], job: [run]); expect("music | g1 g2", "with Spotify, scores fill the right")
       d.sports.starred = [a.id, b.id]; expect("music | g1 g2", "two stars keep their order"); d.sports.starred = [b.id]; expect("music | g2 g1", "a chosen game takes the main spot"); d.sports.unstarred = [a.id]; expect("music | g2 job", "one without a star isn't shown"); d.sports.unstarred = []; d.sports.starred = [b.id, a.id]; expect("music | g2 g1", "first star is the main one"); d.sports.starred = []
-      set(false, [a, b, x3]); expect("g2 g1 | ", "two games without Spotify"); set(false, [a]); expect("g1 | ", "one game"); set(false, [a], timer: true); expect("g1 | timer", "a game and a timer")
+      set(false, [a, b]); expect("g1 | g2", "two games without Spotify")
+      set(false, [a, b, x3]); expect("g1 | g2", "ties preserve the original order")
+      var late = x3
+      late.secondsLeft = 89 * 60
+      set(false, [a, b, late]); expect("g3 | g1", "the latest game gets priority")
+      set(false, [a]); expect("home1 | away1", "one game")
+      set(false, [a], timer: true); expect("home1 | away1 timer", "a game and a timer")
+      let player = Spotify()
+      let paused = Track(id: t.id, title: t.title, artist: t.artist, artworkURL: nil, duration: t.duration, position: 1, playing: false, sampledAt: .now)
+      player.update(t)
+      player.update(paused)
+      ok(player.track == paused, "pause grace period")
+      player.pausedAt = Date().addingTimeInterval(-121)
+      player.update(paused)
+      player.update(paused)
+      ok(player.track == nil, "polling does not revive an expired pause")
+      player.update(t)
+      ok(player.track == t, "resuming brings Spotify back")
+      player.update(paused)
+      player.pauseMinutes = 0
+      ok(player.track == nil, "changing the delay affects an ongoing pause")
       set(false, [], timer: true, meet: true); expect(" | meeting timer", "no games: scores left, everything else right"); set(true, [], job: [run], timer: true, meet: true); expect("music | meeting timer", "no game leaves room for two")
-      set(true, [a], job: [run], timer: true); expect("music | g1 timer", "a timer goes before a running command"); set(true, [a], job: [ask], timer: true, meet: true); expect("music | job g1", "Claude's question goes first, ahead of the score while Spotify plays"); set(true, [a, b], job: [ask]); expect("music | job g1", "with two games, a question still gets a place on the bar"); d.presentation.scoresOnRight = true; set(false, [a]); expect(" | g1", "the setting moves a score to the right"); set(false, [a], job: [run]); expect(" | g1 job", "with the setting, a score and a command share the right"); set(true, [a]); expect("music | g1", "Spotify still takes the left with the setting"); d.presentation.scoresOnRight = false; set(false, [a]); expect("g1 | ", "and it goes back to the left")
+      set(true, [a], job: [run], timer: true); expect("music | g1 timer", "a timer goes before a running command"); set(true, [a], job: [ask], timer: true, meet: true); expect("music | job g1", "Claude's question goes first, ahead of the score while Spotify plays"); set(true, [a, b], job: [ask]); expect("music | job g1", "with two games, a question still gets a place on the bar")
       // widest
       d.sports.starred = [a.id, b.id]; set(true, [a, b, x3], job: [run]); var l = d.panelLayout(for: .compact)!; ok(l.leadingWing <= 232 && l.trailingWing <= 260, "at its widest it still fits (\(Int(l.leadingWing)), \(Int(l.trailingWing)))"); d.sports.starred = []
       // stars
@@ -104,10 +124,15 @@ import SwiftUI
       set(true, [a, b]); d.sports.starred = [a.id, b.id]; (w, f) = window(.compact); try? await Task.sleep(for: .seconds(0.8)); l = d.presentation.layout; ok(l.musicControlsFrame.maxX <= f.minX + l.leadingWing && f.minX + l.leadingWing - l.musicControlsFrame.maxX <= 10, "Spotify's controls sit next to the camera")
       set(false, [a, b]); d.sports.starred = []; forceHover = true; (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1))
       let star = CGPoint(x: IslandPresentation.contentInset - 8, y: f.height - bar0 - 21); await click(w, star); ok(d.sports.barGames.map(\.id) == [b.id], "clicking the star takes the game off the bar"); await click(w, star); ok(d.sports.isStarred(a), "clicking again puts it back")
+      ok(d.presentation.layout.sportsHeight == IslandPresentation.gameHeight, "two games share a row")
+      set(false, [a, b, x3])
+      ok(d.panelLayout(for: .dashboard)?.sportsHeight == 2 * IslandPresentation.gameHeight + IslandPresentation.gameSpacing, "three games take two rows")
+      set(false, [a, b])
+      opened = []; await click(w, CGPoint(x: f.width * 0.75, y: f.height - bar0 - 21)); ok(opened == ["2"], "right column opens its own game")
       // opening a game
-      opened = []; await click(w, CGPoint(x: f.width / 2, y: f.height - bar0 - 21)); ok(opened == ["1"], "clicking a game opens it \(opened)")
+      opened = []; await click(w, CGPoint(x: f.width / 4, y: f.height - bar0 - 21)); ok(opened == ["1"], "clicking a game opens it \(opened)")
       await click(w, star); await click(w, star); ok(opened == ["1"], "its star doesn't open it")
-      await click(w, CGPoint(x: f.width - IslandPresentation.contentInset + 8, y: f.height - bar0 - 21)); ok(opened == ["1"] && d.sports.hiddenGames.map(\.id) == [a.id], "its x only hides it"); d.sports.hiddenGames.forEach(d.sports.showHidden)
+      await click(w, CGPoint(x: f.width / 2 - 12, y: f.height - bar0 - 21)); ok(opened == ["1"] && d.sports.hiddenGames.map(\.id) == [a.id], "its x only hides it"); d.sports.hiddenGames.forEach(d.sports.showHidden)
       d.alerts.current = .goal(ScoreMoment(game: b, play: .init(player: "x", description: "y"))); (w, f) = window(.alert); try? await Task.sleep(for: .seconds(1)); let was = dismissed
       await click(w, CGPoint(x: f.width / 2, y: f.height - bar0 - 50)); ok(opened == ["1", "2"] && dismissed == was, "clicking a goal opens its game \(opened)")
       let gx = d.presentation.layout.alertCloseFrame; await click(w, CGPoint(x: gx.midX - f.minX, y: gx.midY - f.minY)); ok(opened == ["1", "2"] && dismissed == was + 1, "its x only closes it")
@@ -177,7 +202,7 @@ import SwiftUI
         @MainActor func tap(_ q: NSPoint) { for k in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { p.sendEvent(NSEvent.mouseEvent(with: k, location: q, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: p.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!) } }
         @MainActor func type(_ t: String, _ code: UInt16 = 0) { p.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: p.windowNumber, context: nil, characters: t, charactersIgnoringModifiers: t, isARepeat: false, keyCode: code)!) }
         let row = IslandPresentation.bottomPadding + IslandPresentation.controlsHeight + IslandPresentation.sectionSpacing + IslandPresentation.timerSetupHeight * 0.75
-        @MainActor func begin() async { for x in stride(from: 90.0, through: 170, by: 6) where !ad.presentation.isTyping { tap(NSPoint(x: p.frame.width - x, y: row)); try? await Task.sleep(for: .seconds(0.12)) }; try? await Task.sleep(for: .seconds(0.3)) }
+        @MainActor func begin() async { for x in stride(from: 120.0, through: 150, by: 4) where !ad.presentation.isTyping { tap(NSPoint(x: p.frame.width - x, y: row)); try? await Task.sleep(for: .seconds(0.12)) }; try? await Task.sleep(for: .seconds(0.3)) }
         await begin(); ok(ad.presentation.isTyping && asked == 1 && p.canBecomeKey, "clicking the number starts typing"); ok(p.firstResponder is NSTextView, "the field is ready for keys")
         for c in "4x7" { type(String(c)) }; try? await Task.sleep(for: .seconds(0.2)); ok((p.firstResponder as? NSTextView)?.string == "47", "only digits stay")
         type("\r", 36); try? await Task.sleep(for: .seconds(0.3)); ok(abs((ad.timers.session?.secondsLeft(at: .now) ?? 0) - 47 * 60) < 3, "Return starts what was typed"); ok(!ad.presentation.isTyping && !p.canBecomeKey, "and gives the keyboard back")

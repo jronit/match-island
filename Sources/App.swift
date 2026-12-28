@@ -44,7 +44,7 @@ final class IslandHost: NSHostingView<IslandView> {
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard dragged != nil else { return [] }
+        guard rootView.presentation.enabled(.shelf), dragged != nil else { return [] }
         if sender.draggingSourceOperationMask.contains(.copy) { return .copy }
         if sender.draggingSourceOperationMask.contains(.link) { return .link }
         return []
@@ -141,6 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let isPreview = arguments.contains("--preview-spotify")
         let startsQuietly = isLoginLaunch || isUnmarkedLoginLaunch || arguments.contains("--background")
 
+        timers.soundEnabled = presentation.enabled(.timers)
         createMenu()
         createPanel()
 
@@ -177,10 +178,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] _ in self?.syncPanel() }
             .store(in: &subscriptions)
 
-        presentation.$scoresOnRight
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.syncPanel() }
+        presentation.$pauseMinutes
+            .sink { [weak self] minutes in self?.spotify.pauseMinutes = minutes }
             .store(in: &subscriptions)
 
         jobs.objectWillChange
@@ -208,9 +207,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .store(in: &subscriptions)
 
         connectAlerts()
-        jobs.listen()
+        jobs.setEnabled(presentation.enabled(.jobs))
         shelf.restore()
-        clipboard.start()
+        if presentation.enabled(.shelf) { clipboard.start() }
         let kept = shelf.items
         Task.detached(priority: .background) { ShelfTools.removeOldResults(except: kept) }
 
@@ -225,10 +224,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .store(in: &subscriptions)
 
         calendar.start(preview: arguments.contains("--preview-meeting"))
-        spotify.start(preview: isPreview)
-        sports.refreshNow()
+        presentation.featureChanged = { [weak self] feature, on in
+            self?.featureChanged(feature, on)
+        }
+        if presentation.enabled(.music) { spotify.start(preview: isPreview) }
+        sports.setEnabled(presentation.enabled(.games))
         if arguments.contains("--settings") || (!startsQuietly && !isPreview) { showSettings() }
         if isPreview { sports.replayGoal() }
+        syncPanel()
+    }
+
+    private func featureChanged(_ feature: IslandPresentation.Feature, _ on: Bool) {
+        switch feature {
+        case .games:
+            sports.setEnabled(on)
+            if !on {
+                alerts.withdraw(.goal)
+                alerts.withdraw(.pregame)
+                presentation.catchUpGameID = nil
+            }
+        case .music:
+            if on { spotify.start(preview: spotify.preview) } else { spotify.stop() }
+        case .shelf:
+            clipboard.setShelfAvailable(on)
+            if !on {
+                presentation.shelfReceiving = false
+                if presentation.utility == .shelf { setUtility(nil) }
+            }
+        case .mirror:
+            if !on && presentation.utility == .mirror { setUtility(nil) }
+        case .timers:
+            timers.soundEnabled = on
+            if !on {
+                presentation.timerSetupOpen = false
+                alerts.withdraw(.timer)
+            }
+        case .jobs:
+            jobs.setEnabled(on)
+            if !on {
+                alerts.withdraw(.request)
+                alerts.withdraw(.finished)
+            }
+        }
+        updateMenu()
         syncPanel()
     }
 
@@ -283,6 +321,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &subscriptions)
 
+        calendar.$enabled
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] on in
+                guard let self, !on else { return }
+                if self.presentation.utility == .agenda { self.setUtility(nil) }
+                self.alerts.withdraw(.meeting)
+                self.alerts.withdraw(.ending)
+            }
+            .store(in: &subscriptions)
+
         calendar.alerts
             .sink { [weak self] in self?.alert(.meeting($0)) }
             .store(in: &subscriptions)
@@ -316,6 +364,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func alert(_ alert: IslandAlert) {
         guard presentation.isVisible else { return }
+        if alert.kind == .timer && !presentation.enabled(.timers) { return }
+        if (alert.kind == .goal || alert.kind == .pregame) && !sports.enabled { return }
         alerts.add(alert)
     }
 
@@ -327,7 +377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mostUrgent: UrgentItem? {
         if !calendar.meetings.isEmpty || isMeetingEnding { return .meeting }
         if let job = jobs.shown.first(where: { $0.state == .needsYou }) { return .job(job.id) }
-        if let session = timers.session, session.isUrgent(at: .now) { return .timer }
+        if presentation.enabled(.timers), let session = timers.session, session.isUrgent(at: .now) { return .timer }
         if let job = jobs.shown.last(where: { $0.isUrgent(at: .now) }) { return .job(job.id) }
         return sports.recentMoments.max { $0.value.at < $1.value.at }.map { .game($0.key) }
     }
@@ -377,9 +427,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateMenu() {
         visibilityItem.title = presentation.isVisible ? "Hide Island" : "Show Island"
         statusItem?.button?.toolTip = presentation.isVisible ? "Match Island" : "Match Island — Island hidden"
-        retry.isHidden = !spotify.permissionDenied
+        retry.isHidden = !presentation.enabled(.music) || !spotify.permissionDenied
         if !presentation.isVisible {
             status.title = "Island is hidden"
+        } else if !presentation.enabled(.music) {
+            status.title = "Music is off"
         } else if spotify.permissionDenied {
             status.title = "Spotify access blocked in Privacy & Security › Automation"
         } else if let track = spotify.track {
@@ -415,6 +467,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openSettingsWindow(section: IslandSettings.Section) {
+        if section == .games { presentation.gamesPage = .board }
         presentation.settingsSection = section
         if presentation.utility == .mirror { setUtility(nil) }
         if dashboardOpenedByAccessibility { setDashboardExpanded(false) }
@@ -623,6 +676,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setUtility(_ tool: IslandPresentation.Utility?) {
+        if tool == .shelf && !presentation.enabled(.shelf) { return }
+        if tool == .mirror && !presentation.enabled(.mirror) { return }
         guard presentation.utility != tool else { return }
         if presentation.utility == .mirror {
             mirror.close()
@@ -912,18 +967,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if panel.frame != frame { panel.setFrame(frame, display: false) }
     }
 
-    /// Scores default to the left of the camera. While Spotify plays, Spotify takes the left and the scores move
-    /// to the right. Agent jobs, timers and meetings always go right. The main game sits nearest the camera.
     private var compactItems: (leading: [CompactItem], trailing: [CompactItem]) {
-        let games = sports.barGames.map { CompactItem.game($0.id) }
+        let shown = sports.barGames.prefix(2)
         let others = otherItems
-        if spotify.track != nil || presentation.scoresOnRight {
+        if spotify.track != nil {
+            let games = shown.map { CompactItem.game($0.id) }
             // A question from an agent keeps its place on the bar, ahead of the second score.
             let asking = jobs.foremost?.state == .needsYou ? Array(others.prefix(1)) : []
-            let music: [CompactItem] = spotify.track != nil ? [.music] : []
-            return (music, Array((asking + games + Array(others.dropFirst(asking.count))).prefix(2)))
+            return ([.music], Array((asking + games + others.dropFirst(asking.count)).prefix(2)))
         }
-        return (Array(games.reversed()), Array(others.prefix(2)))
+        guard let first = shown.first else { return ([], Array(others.prefix(2))) }
+        let extra = Array(others.prefix(1))
+        if let second = shown.dropFirst().first {
+            return ([.game(first.id)], [.game(second.id)] + extra)
+        }
+        return ([.team(first.id, home: true)], [.team(first.id, home: false)] + extra)
     }
 
     /// Everything besides music and games, most important first.
@@ -931,7 +989,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var ranked: [(item: CompactItem, rank: Int)] = []
         if let job = jobs.foremost { ranked.append((.job, job.state == .needsYou ? 0 : (job.finished ? 3 : 6))) }
         if !calendar.rows.isEmpty { ranked.append((.meeting, !calendar.meetings.isEmpty || isMeetingEnding ? 1 : 5)) }
-        if let session = timers.session { ranked.append((.timer(paused: session.paused), session.finished ? 2 : 4)) }
+        if presentation.enabled(.timers), let session = timers.session { ranked.append((.timer(paused: session.paused), session.finished ? 2 : 4)) }
         return ranked.sorted { $0.rank < $1.rank }.map(\.item)
     }
 
@@ -1030,16 +1088,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return (0, meetingHeight + IslandPresentation.mirrorHeight + IslandPresentation.controlsHeight
                 + IslandPresentation.bottomPadding + spacing)
         }
-        let games = sports.expandedGames
-        let rows = games.reduce(CGFloat.zero) { height, game in
-            let showCatchUp = presentation.catchUpGameID == game.id && game.isLive
-            return height + IslandPresentation.gameHeight(
-                hasPlay: sports.play(for: game) != nil,
-                catchUpCount: showCatchUp ? sports.recentPlays(for: game).count : nil
-            )
+        let games = presentation.gameRows(sports)
+        let rows = games.reduce(CGFloat.zero) { height, row in
+            let heights = row.map { game in
+                let showCatchUp = presentation.catchUpGameID == game.id && game.isLive
+                return IslandPresentation.gameHeight(
+                    hasPlay: sports.play(for: game) != nil,
+                    catchUpCount: showCatchUp ? sports.recentPlays(for: game).count : nil
+                )
+            }
+            return height + (heights.max() ?? 0)
         } + IslandPresentation.gameSpacing * CGFloat(max(0, games.count - 1))
         let timerHeight = presentation.timerSetupOpen ? IslandPresentation.timerSetupHeight
-            : (timers.session == nil ? 0 : IslandPresentation.activityHeight)
+            : (!presentation.enabled(.timers) || timers.session == nil ? 0 : IslandPresentation.activityHeight)
         let hasBatteries = glances.showsDevices && !devices.visible.isEmpty
         let fixedHeight = IslandPresentation.controlsHeight + IslandPresentation.bottomPadding
             + (hasMusic ? IslandPresentation.musicHeight + spacing : 0)

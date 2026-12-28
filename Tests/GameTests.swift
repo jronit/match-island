@@ -131,8 +131,8 @@ import SwiftUI
         let d = AppDelegate(); d.presentation.gamesPath = page == "board" ? [] : [.game(g)]; d.presentation.settingsSection = .games
         if page == "meetings" { d.presentation.settingsSection = .meetings; if w > 700 { d.calendar.authorization = .fullAccess; d.calendar.sources = [.init(id: "1", title: "Personal", account: "Google"), .init(id: "2", title: "Family", account: "Google"), .init(id: "3", title: "Work", account: "Exchange"), .init(id: "4", title: "US Holidays", account: "Other")]; d.calendar.skippedCalendars = ["4"] } else { d.calendar.authorization = .notDetermined } }
         if page == "general" { d.presentation.settingsSection = .general; d.keys.allowed = w > 700 }
-        if page == "alerts" { d.presentation.settingsSection = .alerts }
-        if page == "table" { d.sports.preferences.teams = [FollowedTeam(g.home.team, in: g.league)]; d.presentation.settingsSection = .following; d.presentation.followingPath = [.league(g.league)] }
+        if page == "alerts" { d.presentation.gamesPage = .alerts }
+        if page == "table" { d.sports.preferences.teams = [FollowedTeam(g.home.team, in: g.league)]; d.presentation.gamesPage = .following; d.presentation.followingPath = [.league(g.league)] }
         let win = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: w, height: h), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         win.appearance = NSAppearance(named: .darkAqua); win.toolbarStyle = .unified
         let host = NSHostingView(rootView: IslandSettings(sports: d.sports, calendar: d.calendar, quiet: d.quiet, clipboard: d.clipboard, keys: d.keys, glances: d.glances, presentation: d.presentation, setVisibility: { _ in }, quit: {}))

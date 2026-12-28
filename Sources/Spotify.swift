@@ -67,6 +67,15 @@ final class Spotify: ObservableObject {
         }
     }
 
+    func stop() {
+        polling?.invalidate()
+        polling = nil
+        observers.removeAll()
+        playbackTask?.cancel()
+        refreshAgain = false
+        update(nil)
+    }
+
     func start(preview: Bool) {
         self.preview = preview
         if preview {
@@ -151,7 +160,7 @@ final class Spotify: ObservableObject {
     }
 
     private func refresh() {
-        guard !preview else { return }
+        guard !observers.isEmpty, !preview else { return }
         guard let pid else {
             update(nil)
             return
@@ -166,6 +175,7 @@ final class Spotify: ObservableObject {
         Task {
             let reply = await SpotifyLink.current(pid: pid, known: track)
             refreshing = false
+            guard !observers.isEmpty else { return }
             // Spotify may have quit while this was on its way.
             if self.pid == nil { update(nil) } else { receive(reply) }
             if refreshAgain {
@@ -198,7 +208,42 @@ final class Spotify: ObservableObject {
         }
     }
 
-    private func update(_ newTrack: Track?) {
+    private var pausedTrack: Track?
+    private var pausedAt: Date?
+    private var pauseTimer: Timer?
+    var pauseMinutes = 2 {
+        didSet {
+            guard pauseMinutes != oldValue else { return }
+            pauseTimer?.invalidate()
+            pauseTimer = nil
+            if let pausedTrack { update(pausedTrack) }
+        }
+    }
+
+    private func update(_ snapshot: Track?) {
+        pausedTrack = snapshot?.playing == false ? snapshot : nil
+        var newTrack = snapshot
+        if snapshot?.playing == false {
+            let start = pausedAt ?? Date()
+            pausedAt = start
+            let deadline = start.addingTimeInterval(Double(pauseMinutes) * 60)
+            if deadline <= Date() {
+                newTrack = nil
+            } else if pauseTimer == nil {
+                let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, self.pausedAt == start else { return }
+                        self.update(self.track)
+                    }
+                }
+                pauseTimer = timer
+                RunLoop.main.add(timer, forMode: .common)
+            }
+        } else {
+            pausedAt = nil
+            pauseTimer?.invalidate()
+            pauseTimer = nil
+        }
         if newTrack?.id != track?.id { seekDeadline = nil }
         guard track != newTrack else { return }
         let previousArtwork = track?.artworkURL

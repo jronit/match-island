@@ -39,12 +39,12 @@ Match Island is a native SwiftUI app for macOS 14 or later. With Xcode or the Xc
 open "dist/Build.noindex/Match Island.app"
 ```
 
-Open **Following** to pick a team, play a song in the Spotify desktop app, or choose **Meetings → Connect Calendar**. Each works independently. To see a goal without waiting for a live game, open **Score Alerts** and use the replay button.
+Open **Games → Following** to pick a team, play a song in the Spotify desktop app, or choose **Meetings → Connect Calendar**. Each works independently. To see a goal without waiting for a live game, open **Games → Score Alerts** and use the replay button.
 
 <details>
 <summary><strong>Start at login, hide the island or quit</strong></summary>
 
-The gear on the island opens **General**. Turn on **Launch at Login** to start quietly. The power button lets you **Hide** or **Quit**. If you hide the island, choose **Show Island** from the Match Island menu bar icon.
+The gear opens **General** at the bottom of the sidebar. Select a feature to switch it on or off and adjust its options. **Games** includes the schedule, **Following**, and **Score Alerts**. Turn on **Launch at Login** to start quietly. The power button lets you **Hide** or **Quit**. If you hide the island, choose **Show Island** from the Match Island menu bar icon.
 
 <p align="center">
   <a href="docs/images/general.png"><img src="docs/images/general.png" width="590" alt="General settings for showing the island, launching at login, clipboard history, media keys and battery indicators"></a>
@@ -54,7 +54,7 @@ The gear on the island opens **General**. Turn on **Launch at Login** to start q
 
 ## The island
 
-The compact bar shows a live score to the left of the camera. While Spotify plays, its controls take the left and the score moves to the right. **General → Scores on the Right** keeps the score on the right all the time. Coding agents, countdowns and meetings always sit on the right, so a running job never moves a score. Hover near the top center of the screen to see the full dashboard.
+With one live game, the home team and score appear left of the camera and the away team and score appear on the right. Spotify takes the left while playing and moves scores to the right. **Music → Hide Paused Spotify** sets how long controls stay visible after pausing (two minutes by default, or choose Immediately). Hover near the top center of the screen to see the full dashboard. Games appear two per row with the clock between the scores. A single game spans the full width.
 
 <p align="center">
   <a href="docs/images/dashboard.jpg"><img src="docs/images/dashboard.jpg" width="554" alt="Expanded dashboard with Spotify, a Zoom meeting, Liverpool versus Manchester United and Thunder versus Pistons"></a>
@@ -83,7 +83,7 @@ Hover over an alert to hold it open. Click anywhere outside it, or **×**, to cl
 
 ### Find a game and follow it
 
-Click the **Sports** button beside the gear. In **Games**, pick a date and use the league menu to narrow the schedule. Click **Follow** for one matchup, or open **Following** to search for a team, league or entire sport.
+Click the **Sports** button beside the gear. In **Games**, pick a date and use the league menu to narrow the schedule. Click **Follow** for one matchup, or open **Games → Following** to search for a team, league or entire sport.
 
 <p align="center">
   <a href="docs/images/games.png"><img src="docs/images/games.png" width="49%" alt="Games grouped by league, with a date strip, live scores and Follow buttons"></a>
@@ -94,7 +94,7 @@ Match Island covers the Premier League, La Liga, Bundesliga, Serie A, Ligue 1, C
 
 ### Choose the score beside the camera
 
-When several games you follow are live, the bar shows two, both on the left of the camera. Those have a **★**. Click it to take a game off the bar, or hover over another game and click its **☆** to show that one. The first star gets the main spot, nearest the camera, and the second goes outside it. While Spotify plays, both move to the right. A third replaces the oldest star. Stars clear when the game ends.
+With several live games, the bar shows one game on each side when Spotify is hidden. The two games furthest through regulation appear automatically, with overtime taking priority. Your manual stars take precedence. Click **★** to remove a game from the bar or **☆** to show it. A third star replaces the oldest. Stars clear when the game ends.
 
 <p align="center">
   <a href="docs/images/favorites.jpg"><img src="docs/images/favorites.jpg" width="520" alt="A star beside Thunder versus Pistons selects that game for the compact bar"></a>
@@ -132,7 +132,7 @@ In soccer, open **Lineups** to see both teams in formation, with substitutions a
 
 ### From the game to the season
 
-An NBA **Summary** shows the score by quarter and the leaders in points, rebounds and assists. To see where a team ranks, open its league under **Following** and choose **Standings**. Your teams are highlighted. Click a team to see its fixtures.
+An NBA **Summary** shows the score by quarter and the leaders in points, rebounds and assists. To see where a team ranks, open its league under **Games → Following** and choose **Standings**. Your teams are highlighted. Click a team to see its fixtures.
 
 <p align="center">
   <a href="docs/images/leaders.png"><img src="docs/images/leaders.png" width="49%" alt="Thunder and Pistons quarter scores and game leaders"></a>
@@ -154,7 +154,7 @@ League-wide follows skip pregame reminders. With no live games, the dashboard sh
 <details>
 <summary><strong>Which plays trigger a score alert?</strong></summary>
 
-In **Settings → Score Alerts**, choose **Goals and key score changes** (default), **Every score change** or **Off**. The **Before a game starts** switch works separately.
+In **Settings → Games → Score Alerts**, choose **Goals and key score changes** (default), **Every score change** or **Off**. The **Before a game starts** switch works separately.
 
 | Sport | Default alerts |
 | --- | --- |
@@ -253,7 +253,7 @@ Use **⌘-click** to add or remove items, **Shift-click** for a range, or drag s
   <a href="docs/images/clipboard.jpg"><img src="docs/images/clipboard.jpg" width="850" alt="Clipboard history with text, a link, a command and an image, then a selected copy with Keep available"></a>
 </p>
 
-Clipboard history is on by default. It clears when you quit and skips remote copies and items marked private. Apps don’t always mark sensitive text, so turn off **General → Clipboard History** if you don’t want copies collected.
+Clipboard history is on by default. It clears when you quit and skips remote copies and items marked private. Apps don’t always mark sensitive text, so turn off **Shelf → Clipboard History** if you don’t want copies collected.
 
 The Shelf survives a restart, including saved text. Generated files live in `~/Library/Caches/Match Island`. Once removed from the Shelf, they’re eligible for cleanup on the first launch after two days.
 
@@ -281,7 +281,7 @@ When time runs out, choose **+5 min** or **Dismiss**.
 
 ### Volume and brightness
 
-Choose **General → Volume and Brightness → Allow Access…** and enable Match Island in Accessibility. Volume, mute and brightness now appear beside the camera. Hold **⇧ Shift + ⌥ Option** for smaller steps.
+Choose **Settings → Volume & Brightness → Allow Access…** and enable Match Island in Accessibility. Volume, mute and brightness now appear beside the camera. Hold **⇧ Shift + ⌥ Option** for smaller steps.
 
 <p align="center">
   <a href="docs/images/levels.jpg"><img src="docs/images/levels.jpg" width="850" alt="Compact volume and display brightness indicators beside music controls"></a>
@@ -303,7 +303,7 @@ Open the dashboard for up to four battery rings, lowest first. Earbuds get separ
   <a href="docs/images/batteries.jpg"><img src="docs/images/batteries.jpg" width="520" alt="Separate left and right AirPods battery rings, case charge and a red 18 percent Mac battery"></a>
 </p>
 
-Hover for a device name. Click **×** to hide the rings until devices reconnect or recharge, or turn off **General → Headphones and Battery**.
+Hover for a device name. Click **×** to hide the rings until devices reconnect or recharge, or turn off **Settings → Headphones & Battery**.
 
 ## Mirror
 

@@ -48,6 +48,14 @@ final class ClipboardHistory: ObservableObject {
         try? FileManager.default.removeItem(at: ShelfTools.clipboardFolder)
     }
 
+    func setShelfAvailable(_ available: Bool) {
+        if available && enabled { watch() }
+        else {
+            timer?.invalidate()
+            timer = nil
+        }
+    }
+
     private func watch() {
         guard timer == nil else { return }
         // Copies from before this moment aren't recorded.
