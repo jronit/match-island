@@ -56,13 +56,13 @@ The gear opens **General** at the bottom of the sidebar. Select a feature to swi
 
 ## The island
 
-With one live game, the home team and score appear left of the camera and the away team and score appear on the right. Spotify takes the left while playing and moves scores to the right. **Music → Hide Paused Spotify** sets how long controls stay visible after pausing (two minutes by default, or choose Immediately). Hover near the top center of the screen to see the full dashboard. Games appear two per row with the clock between the scores. A single game spans the full width.
+With one live game, the score sits left of the camera. To put a team on each side instead, set **Games → Single Game Score** to **Split**. With two games, one goes on each side. Spotify takes the left while it’s showing and moves scores to the right. It stays when paused, unless you choose a delay in **Music → Hide Paused Spotify**. Hover near the top center of the screen to open the dashboard. Games appear two per row. With an odd number, the main game gets a whole row, with team names and the full scoring play.
 
 <p align="center">
   <a href="docs/images/dashboard.jpg"><img src="docs/images/dashboard.jpg" width="554" alt="Expanded dashboard with Spotify, a Zoom meeting, Liverpool versus Manchester United and Thunder versus Pistons"></a>
 </p>
 
-Hover to see playing music, live games, current meetings, active timers and running jobs. Click the down arrow in the upper-left corner for upcoming events, device batteries, tools and Quick Ask. Click the up arrow in the same corner to return to active items. Match Island remembers this choice when the notch closes and when the app restarts. When nothing is active, the full dashboard opens automatically and the arrow stays hidden until activity resumes.
+Hover to see everything on the bar: music, live games, meetings about to start or under way, timers and jobs. Click the down arrow in the upper-left corner for upcoming events, device batteries, tools and Quick Ask. Click the up arrow in the same corner to return to active items. Match Island remembers this choice when the notch closes and when the app restarts. When nothing is active, the full dashboard opens automatically and the arrow stays hidden until activity resumes.
 
 **Pin** the dashboard to keep it open when the pointer leaves. Hover over a row and click **×** to hide it. Open **Show hidden** and choose **Restore** to bring it back.
 

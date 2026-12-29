@@ -73,8 +73,20 @@ struct IslandSettings: View {
         case .ask: QuickAskSettings(ask: presentation.ask)
         case .games:
             VStack(spacing: 0) {
-                Toggle("Show Games", isOn: presentation.binding(for: .games))
-                    .padding(.horizontal, 20).padding(.vertical, 12)
+                HStack {
+                    Toggle("Show Games", isOn: presentation.binding(for: .games))
+                    Spacer()
+                    if presentation.enabled(.games) {
+                        Picker("Single Game Score", selection: $presentation.splitsSingleGame) {
+                            Text("Together").tag(false)
+                            Text("Split").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                        .help("With one live game, keep its score together on the left of the camera, or put a team on each side.")
+                    }
+                }
+                .padding(.horizontal, 20).padding(.vertical, 12)
                 if presentation.enabled(.games) {
                     Picker("Games", selection: $presentation.gamesPage) {
                         ForEach(GamesPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -112,6 +124,7 @@ struct IslandSettings: View {
             SwiftUI.Section {
                 Toggle("Show Spotify", isOn: presentation.binding(for: .music))
                 Picker("Hide Paused Spotify", selection: $presentation.pauseMinutes) {
+                    Text("Never").tag(Spotify.neverHides)
                     Text("Immediately").tag(0)
                     ForEach([1, 2, 5, 10, 15, 30, 60], id: \.self) { minutes in
                         Text(minutes == 1 ? "After 1 minute" : "After \(minutes) minutes").tag(minutes)

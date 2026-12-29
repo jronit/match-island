@@ -66,6 +66,7 @@ final class IslandPresentation: ObservableObject {
     static let visibilityKey = "island.visible"
     static let indentKey = "island.showIdleIndent"
     static let pauseKey = "spotify.pauseMinutes"
+    static let splitKey = "island.splitsSingleGame"
     static let transitionDuration = 0.3
     static let motion = Animation.timingCurve(0.22, 1, 0.36, 1, duration: transitionDuration)
     nonisolated static let musicControlsWidth: CGFloat = 78
@@ -85,8 +86,12 @@ final class IslandPresentation: ObservableObject {
     @Published var showIdleIndent = UserDefaults.standard.object(forKey: indentKey) as? Bool ?? true {
         didSet { UserDefaults.standard.set(showIdleIndent, forKey: Self.indentKey) }
     }
-    @Published var pauseMinutes = UserDefaults.standard.object(forKey: pauseKey) as? Int ?? 2 {
+    @Published var pauseMinutes = UserDefaults.standard.object(forKey: pauseKey) as? Int ?? Spotify.neverHides {
         didSet { UserDefaults.standard.set(pauseMinutes, forKey: Self.pauseKey) }
+    }
+    /// Puts each team of a single game on its own side of the camera, instead of the whole score on the left.
+    @Published var splitsSingleGame = UserDefaults.standard.bool(forKey: splitKey) {
+        didSet { UserDefaults.standard.set(splitsSingleGame, forKey: Self.splitKey) }
     }
     @Published var powerOptionsOpen = false
     @Published var timerSetupOpen = false
@@ -123,7 +128,7 @@ final class IslandPresentation: ObservableObject {
     func updateDashboardActivity(playing: Bool, sports: LiveSports, calendar: MeetingCalendar,
                                  timers: IslandTimers, jobs: IslandJobs) {
         let empty = !playing && !sports.liveGames.contains(where: \.isLive)
-            && calendar.activeRows.isEmpty && !jobs.shown.contains(where: { !$0.finished })
+            && calendar.rows.isEmpty && !jobs.shown.contains(where: { !$0.finished })
             && !(enabled(.timers) && timers.session?.finished == false)
         guard empty != requiresFullDashboard else { return }
         // Don't hide an in-progress interaction when an activity begins.
@@ -146,21 +151,9 @@ final class IslandPresentation: ObservableObject {
     }
     @Published var utility: Utility?
 
-    func showsMusic(_ track: Track?) -> Bool {
-        guard let track else { return false }
-        return showsAll || track.playing
-    }
-
+    // Anything the bar can show is also in the smaller dashboard, so hovering never hides it.
     func showsTimer(_ timers: IslandTimers) -> Bool {
-        enabled(.timers) && (timerSetupOpen || timers.session.map { showsAll || !$0.finished } == true)
-    }
-
-    func dashboardJobs(_ jobs: IslandJobs) -> [Job] {
-        showsAll ? jobs.visible : jobs.visibleJobs(activeOnly: true)
-    }
-
-    func dashboardGames(_ sports: LiveSports) -> [SportsGame] {
-        showsAll ? sports.expandedGames : sports.liveGames.filter(\.isLive)
+        enabled(.timers) && (timerSetupOpen || timers.session != nil)
     }
     @Published var agendaDay = AgendaDay.today
     /// The event whose details are unfolded in the calendar.
@@ -186,6 +179,8 @@ final class IslandPresentation: ObservableObject {
     @Published var urgent: UrgentItem?
     /// Chosen when the dashboard opens and fixed until it closes, so nothing moves under the pointer.
     @Published var lifted: UrgentItem?
+    /// The main game when the dashboard opened. It stays first until the dashboard closes, for the same reason.
+    var leadGameID: SportsGame.ID?
     @Published var layout: Layout
     @Published var canvasFrame: CGRect
     private(set) var animation: Animation?
@@ -243,13 +238,18 @@ final class IslandPresentation: ObservableObject {
         CGFloat(count) * activityHeight + CGFloat(max(0, count - 1)) * jobSpacing
     }
 
+    /// Two games to a row. With an odd number, the first gets a whole row, so no space is left empty.
     /// Layout and drawing must pair the same games when a recent score moves to the front.
     func gameRows(_ sports: LiveSports) -> [[SportsGame]] {
-        var games = dashboardGames(sports)
-        if case .game(let id) = lifted, let index = games.firstIndex(where: { $0.id == id }) {
+        var games = sports.expandedGames
+        var lead = leadGameID
+        if case .game(let id) = lifted { lead = id }
+        if let index = games.firstIndex(where: { $0.id == lead }) {
             games.insert(games.remove(at: index), at: 0)
         }
-        return stride(from: 0, to: games.count, by: 2).map { Array(games[$0...].prefix(2)) }
+        let alone = games.count % 2
+        return (alone == 1 ? [[games[0]]] : [])
+            + stride(from: alone, to: games.count, by: 2).map { Array(games[$0...].prefix(2)) }
     }
 
     static func gameHeight(hasPlay: Bool, catchUpCount: Int?) -> CGFloat {
@@ -357,12 +357,12 @@ struct IslandView: View {
     private var sections: [DashboardSection] {
         if presentation.utility == .mirror { return calendar.rows.isEmpty ? [.mirror] : [.calendar, .mirror] }
         var sections: [DashboardSection] = []
-        if presentation.showsMusic(spotify.track) { sections.append(.music) }
+        if spotify.track != nil { sections.append(.music) }
         // Always in this one place: the nearest meeting or next event, or the whole day.
-        if presentation.showsAll ? (!calendar.rows.isEmpty || calendar.next != nil || presentation.utility == .agenda) : !calendar.activeRows.isEmpty { sections.append(.calendar) }
-        if !presentation.dashboardJobs(jobs).isEmpty { sections.append(.jobs) }
+        if presentation.showsAll ? (!calendar.rows.isEmpty || calendar.next != nil || presentation.utility == .agenda) : !calendar.rows.isEmpty { sections.append(.calendar) }
+        if !jobs.shown.isEmpty { sections.append(.jobs) }
         if presentation.showsTimer(timers) { sections.append(.timer) }
-        if !presentation.dashboardGames(sports).isEmpty { sections.append(.games) }
+        if !sports.expandedGames.isEmpty { sections.append(.games) }
         let first: DashboardSection? = switch presentation.lifted {
         case .meeting: .calendar
         case .timer: .timer
@@ -745,7 +745,7 @@ struct IslandView: View {
 
     /// An urgent job goes first when the dashboard opens. The rest stay in the order they started.
     private var jobList: some View {
-        var list = presentation.dashboardJobs(jobs)
+        var list = jobs.visible
         if case .job(let id) = presentation.lifted, let index = list.firstIndex(where: { $0.id == id }) {
             list.insert(list.remove(at: index), at: 0)
         }
@@ -825,7 +825,6 @@ struct IslandView: View {
 
     private var scoreGrid: some View {
         let rows = presentation.gameRows(sports)
-        let paired = rows.first?.count == 2
         // Keeps the scroll bar at the edge, clear of the close buttons.
         let scrollBar: CGFloat = 12
         return ScrollView {
@@ -834,12 +833,9 @@ struct IslandView: View {
                     let row = rows[index]
                     HStack(alignment: .top, spacing: 2 * Closable.margin + 8) {
                         ForEach(row) { game in
-                            gameCard(game)
+                            gameCard(game, wide: row.count == 1)
                                 .frame(maxWidth: .infinity)
                                 .modifier(Highlight(active: isHighlighted(.game(game.id))))
-                        }
-                        if paired && row.count == 1 {
-                            Color.clear.frame(height: 1).frame(maxWidth: .infinity)
                         }
                     }
                     .overlay {
@@ -889,23 +885,29 @@ struct IslandView: View {
         }
     }
 
-    private func gameCard(_ game: SportsGame) -> some View {
+    /// A game with a row to itself has room for team names and the whole play.
+    private func gameCard(_ game: SportsGame, wide: Bool) -> some View {
         let play = sports.play(for: game)
         let hovering = presentation.catchUpGameID == game.id && game.isLive
         let recent = hovering ? sports.recentPlays(for: game) : nil
         let card = VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: wide ? 8 : 4) {
                 TeamMark(team: game.home.team, size: 22)
+                if wide { teamName(game.home, alignment: .leading) }
                 teamScore(game.home)
                 gameStatus(game)
+                    .frame(maxWidth: wide ? 64 : .infinity)
                 teamScore(game.away)
+                if wide { teamName(game.away, alignment: .trailing) }
                 TeamMark(team: game.away.team, size: 22)
             }
             .frame(height: IslandPresentation.gameHeight)
             if let recent {
-                catchUp(recent, for: game)
+                catchUp(recent, for: game, wide: wide)
             } else if let play {
-                playLine(play.player, play.description)
+                Group {
+                    if wide { playLine(play.player, play.description) } else { shortPlayLine(play) }
+                }
                     .help("\(play.player)\n\(play.description)")
             }
         }
@@ -924,6 +926,14 @@ struct IslandView: View {
                 gameHovered(game, hovering)
             }, starred: game.isLive && !game.isReplay ? sports.isStarred(game) : nil,
                toggleStar: { sports.toggleStar(game) }) { sports.hide(game) })
+    }
+
+    private func teamName(_ side: GameSide, alignment: Alignment) -> some View {
+        Text(side.team.scoreName)
+            .font(.system(size: 13, weight: .medium))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, alignment: alignment)
     }
 
     private func teamScore(_ side: GameSide) -> some View {
@@ -967,7 +977,18 @@ struct IslandView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func catchUp(_ plays: [TimedScoringPlay], for game: SportsGame) -> some View {
+    /// Half a row rarely fits a whole play, so it keeps the scorer and the time rather than cutting it off.
+    private func shortPlayLine(_ play: ScoringPlay) -> some View {
+        let time = play.description.components(separatedBy: " · ").last.flatMap { last in
+            last.count <= 12 && last.first?.isNumber == true && last != play.description ? last : nil
+        }
+        return ViewThatFits(in: .horizontal) {
+            playLine(play.player, play.description)
+            playLine(play.player, time ?? "")
+        }
+    }
+
+    private func catchUp(_ plays: [TimedScoringPlay], for game: SportsGame, wide: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if plays.isEmpty {
                 let hasScore = (game.home.score ?? 0) + (game.away.score ?? 0) > 0
@@ -975,8 +996,16 @@ struct IslandView: View {
             }
             ForEach(plays.indices, id: \.self) { index in
                 let play = plays[index]
-                playLine(play.player, play.action,
-                         trailing: [play.team, play.time].filter { !$0.isEmpty }.joined(separator: "  "))
+                let trailing = [play.team, play.time].filter { !$0.isEmpty }.joined(separator: "  ")
+                if wide {
+                    playLine(play.player, play.action, trailing: trailing)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        playLine(play.player, play.action, trailing: trailing)
+                        playLine(play.player, "", trailing: trailing)
+                    }
+                    .help("\(play.player)\n\(play.action)")
+                }
             }
         }
         .accessibilityElement(children: .contain)

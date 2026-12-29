@@ -71,7 +71,7 @@ import SwiftUI
       let x = d.presentation.layout.alertCloseFrame; await click(w, CGPoint(x: x.midX - f.minX, y: x.midY - f.minY)); ok(dismissed == 1, "the alert's x is inside the area that keeps the dashboard closed")
       // cards
       d.alerts.current = nil; forceHover = false; var c1 = job("card"); c1.bundleID = "test.none"; c1.finished = true; d.jobs.jobs = [c1]
-      ok(d.presentation.dashboardJobs(d.jobs).isEmpty, "Finished jobs stay out of the active view")
+      d.spotify.track = .preview; let withJob = d.panelLayout(for: .dashboard)!.contentHeight; d.jobs.jobs = []; ok(withJob - d.panelLayout(for: .dashboard)!.contentHeight == IslandPresentation.activityHeight + IslandPresentation.sectionSpacing, "a finished job shows in the active view"); d.jobs.jobs = [c1]; d.spotify.track = nil
       d.presentation.showsAll = true
       let st = Date(timeIntervalSince1970: 1000); let c2 = Job(id: "e", source: .command, title: "e", startedAt: st, updatedAt: st)
       ok([5, 192, 3792].map { c2.status(at: st.addingTimeInterval($0), seconds: true) } == ["5s", "3m 12s", "1h 3m 12s"], "expanded time has seconds"); ok([5, 192, 3792].map { c2.status(at: st.addingTimeInterval($0)) } == ["5s", "3m", "1h 3m"], "the small island's doesn't")
@@ -141,13 +141,20 @@ import SwiftUI
       var late = x3
       late.secondsLeft = 89 * 60
       set(false, [a, b, late]); expect("g3 | g1", "the latest game gets priority")
-      set(false, [a]); expect("home1 | away1", "one game")
-      set(false, [a], timer: true); expect("home1 | away1 timer", "a game and a timer")
+      set(false, [a]); expect("g1 | ", "one game stays together on the left")
+      set(false, [a], job: [run], timer: true); expect("g1 | timer job", "which leaves the right side for two other things")
+      d.presentation.splitsSingleGame = true; ok(IslandPresentation().splitsSingleGame, "the choice is kept")
+      expect("home1 | away1 timer", "split, one other thing fits"); set(false, [a]); expect("home1 | away1", "one game, split")
+      set(false, [a, b]); expect("g1 | g2", "two games look the same either way"); set(true, [a]); expect("music | g1", "so does one beside Spotify")
+      d.presentation.splitsSingleGame = false
       let player = Spotify()
+      ok(player.pauseMinutes == Spotify.neverHides && IslandPresentation().pauseMinutes == Spotify.neverHides, "a paused song stays unless asked otherwise")
       let paused = Track(id: t.id, title: t.title, artist: t.artist, artworkURL: nil, duration: t.duration, position: 1, playing: false, sampledAt: .now)
       player.update(t)
       player.update(paused)
       ok(player.track == paused, "pause grace period")
+      player.pausedAt = Date().addingTimeInterval(-86_400); player.update(paused); ok(player.track == paused && player.pauseTimer == nil, "even a day later")
+      player.pausedAt = Date().addingTimeInterval(-60); player.pauseMinutes = 2; ok(player.track == paused && player.pauseTimer != nil, "a delay counts from the pause")
       player.pausedAt = Date().addingTimeInterval(-121)
       player.update(paused)
       player.update(paused)
@@ -157,6 +164,7 @@ import SwiftUI
       player.update(paused)
       player.pauseMinutes = 0
       ok(player.track == nil, "changing the delay affects an ongoing pause")
+      player.pauseMinutes = Spotify.neverHides; ok(player.track == paused, "Never brings a hidden song back")
       set(false, [], timer: true, meet: true); expect(" | meeting timer", "no games: scores left, everything else right"); set(true, [], job: [run], timer: true, meet: true); expect("music | meeting timer", "no game leaves room for two")
       set(true, [a], job: [run], timer: true); expect("music | g1 timer", "a timer goes before a running command"); set(true, [a], job: [ask], timer: true, meet: true); expect("music | job g1", "Claude's question goes first, ahead of the score while Spotify plays"); set(true, [a, b], job: [ask]); expect("music | job g1", "with two games, a question still gets a place on the bar")
       // widest
@@ -183,6 +191,12 @@ import SwiftUI
       ok(d.presentation.layout.sportsHeight == IslandPresentation.gameHeight, "two games share a row")
       set(false, [a, b, x3])
       ok(d.panelLayout(for: .dashboard)?.sportsHeight == 2 * IslandPresentation.gameHeight + IslandPresentation.gameSpacing, "three games take two rows")
+      do { // rows, with no empty space at any count
+        let p = d.presentation; let all = (1...5).map { game("\($0)") }
+        for (n, sizes) in [(1, [1]), (2, [2]), (3, [1, 2]), (4, [2, 2]), (5, [1, 2, 2])] {
+          set(false, Array(all.prefix(n))); let rows = p.gameRows(d.sports); ok(rows.map(\.count) == sizes && rows.flatMap { $0 }.map(\.id) == all.prefix(n).map(\.id), "\(n) games in rows of \(sizes)") }
+        set(false, Array(all.prefix(3))); p.leadGameID = all[1].id; ok(p.gameRows(d.sports)[0].map(\.id) == [all[1].id], "the main game gets the whole row")
+        p.lifted = .game(all[2].id); ok(p.gameRows(d.sports)[0].map(\.id) == [all[2].id], "a game that just scored takes it"); p.lifted = nil; p.leadGameID = nil }
       set(false, [a, b])
       opened = []; await click(w, CGPoint(x: f.width * 0.75, y: f.height - bar0 - 21)); ok(opened == ["2"], "right column opens its own game")
       // opening a game
@@ -262,6 +276,17 @@ import SwiftUI
         ad.pointerLocation = { CGPoint(x: f().midX, y: f().midY) }; ad.clickedAway(undecided: false); ok(mode() == .alert && ad.alerts.current != nil, "clicking the alert keeps it")
         ad.pointerLocation = { CGPoint(x: f().midX, y: f().minY - 60) }; ad.clickedAway(undecided: true); ok(mode() == .compact && ad.alerts.current == nil && ad.clickMonitors.isEmpty, "clicking anywhere else closes it and stops watching")
         ad.alerts.add(goal("c2")); ad.syncPanel(); ad.setDashboardExpanded(true); ok(mode() == .dashboard && ad.clickMonitors.isEmpty, "opening the island stops watching"); ad.setDashboardExpanded(false); ad.alerts.reset(); p.orderOut(nil) }
+      do { // hovering shows whatever the bar does
+        let ad = AppDelegate(); ad.spotify.track = .preview; ad.createPanel(); let p = ad.panel!; p.alphaValue = 0; p.ignoresMouseEvents = true; ad.pointerTimer?.invalidate(); ad.presentation.isVisible = true
+        @MainActor func height() -> CGFloat { ad.syncPanel(); return ad.presentation.layout.contentHeight }
+        let row = IslandPresentation.activityHeight + IslandPresentation.sectionSpacing
+        ad.setDashboardExpanded(true); let alone = height(); ok(!ad.presentation.showsAll, "only what's active")
+        ad.calendar.meeting = UpcomingMeeting(id: "soon", title: "soon", start: Date().addingTimeInterval(120), location: nil, joinURL: nil); ok(height() > alone, "a meeting about to start is there"); ad.calendar.meetings = []
+        ad.timers.session = .init(kind: .timer, deadline: nil, pausedSeconds: 0); ok(height() == alone + row, "so is a finished timer"); ad.timers.session = nil
+        ad.spotify.track = Track(id: "p", title: "p", artist: "p", artworkURL: nil, duration: 100, position: 1, playing: false, sampledAt: .now); ad.sports.liveGames = [a]; ok(height() == alone + IslandPresentation.gameHeight + IslandPresentation.sectionSpacing && !ad.presentation.showsAll, "and a paused song")
+        ad.sports.liveGames = [a, b, x3]; ad.sports.starred = [b.id]; ad.setDashboardExpanded(false); ad.setDashboardExpanded(true); ok(ad.presentation.gameRows(ad.sports)[0].map(\.id) == [b.id], "a starred game leads when it opens")
+        ad.sports.starred = [a.id]; ad.syncPanel(); ok(ad.presentation.gameRows(ad.sports)[0].map(\.id) == [b.id], "and rows hold still until it closes")
+        ad.sports.starred = []; ad.sports.liveGames = []; ad.setDashboardExpanded(false); p.orderOut(nil) }
       do { // typing a time
         let ad = AppDelegate(); ad.spotify.track = nil; ad.createPanel(); let p = ad.panel!; p.alphaValue = 0; p.ignoresMouseEvents = true; ad.pointerTimer?.invalidate(); var asked = 0; ad.takeKeyboard = { _ in asked += 1 }
         ad.presentation.isVisible = true; ad.setDashboardExpanded(true); let rv = (p.contentView as! IslandHost).rootView

@@ -39,10 +39,15 @@ fi
 cp Resources/katex.min.js Resources/KaTeX-LICENSE.txt "$app/Contents/Resources/"
 cp Resources/MatchIsland.icns "$app/Contents/Resources/MatchIsland.icns"
 /usr/bin/codesign --force --sign "$identity" --timestamp=none --options runtime "$macos/island"
-# Let codesign bind the designated requirement to the signing certificate.
-# An identifier alone is not proof of identity.
+# With a certificate, codesign ties permissions to it. Without one, macOS would tie them to one exact build,
+# so naming the app keeps them after a rebuild. Any local program could claim the same name, so use a real
+# certificate to share the app.
+requirement=()
+if [[ "$identity" == "-" ]]; then
+    requirement=(--requirements '=designated => identifier "com.matchisland.prototype"')
+fi
 /usr/bin/codesign --force --sign "$identity" --timestamp=none --options runtime \
-    --entitlements Resources/MatchIsland.entitlements "$app"
+    ${requirement[@]+"${requirement[@]}"} --entitlements Resources/MatchIsland.entitlements "$app"
 /usr/bin/codesign --verify --strict "$app"
 if [[ "$identity" != "-" ]]; then
     /usr/bin/codesign --verify -R="identifier \"com.matchisland.prototype\" and certificate leaf = H\"$identity\"" "$app"

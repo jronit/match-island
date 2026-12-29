@@ -387,10 +387,6 @@ final class MeetingCalendar: ObservableObject {
     /// What the calendar shows until it's opened.
     var rows: [UpcomingMeeting] { ([current].compactMap { $0 } + meetings) }
 
-    var activeRows: [UpcomingMeeting] {
-        [current].compactMap { $0 } + meetings.filter { $0.start <= .now && !$0.isOver(at: .now) }
-    }
-
     /// Meetings that start together share one alert.
     func startingWith(_ meeting: UpcomingMeeting) -> [UpcomingMeeting] {
         let together = meetings.filter { abs($0.start.timeIntervalSince(meeting.start)) < 60 }

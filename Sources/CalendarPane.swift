@@ -145,8 +145,8 @@ struct CalendarPane: View {
 
     private static func lines(_ calendar: MeetingCalendar, activeOnly: Bool, isOpen: Bool, day: AgendaDay, expanded: String?) -> [AgendaLine] {
         guard isOpen else {
-            if activeOnly { return calendar.activeRows.map { .event($0) } }
             let rows = calendar.rows
+            if activeOnly { return rows.map { .event($0) } }
             return (rows.isEmpty ? [calendar.next].compactMap { $0 } : rows).map { .event($0) }
         }
         let events = calendar.events(on: day)

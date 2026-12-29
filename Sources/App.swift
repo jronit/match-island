@@ -215,6 +215,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] _ in self?.syncPanel(animate: false) }
             .store(in: &subscriptions)
 
+        presentation.$splitsSingleGame
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncPanel() }
+            .store(in: &subscriptions)
+
         presentation.$pauseMinutes
             .sink { [weak self] minutes in self?.spotify.pauseMinutes = minutes }
             .store(in: &subscriptions)
@@ -960,8 +966,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let showsDashboard = dashboardOpen || presentation.powerOptionsOpen
         if !showsDashboard {
             if presentation.lifted != nil { presentation.lifted = nil }
+            presentation.leadGameID = nil
         } else if presentation.layout.mode != .dashboard {
             presentation.lifted = presentation.urgent
+            presentation.leadGameID = sports.barGames.first?.id
         }
         if showsDashboard {
             if presentation.utility != .mirror { jobsWereShown = true }
@@ -1037,6 +1045,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if panel.frame != frame { panel.setFrame(frame, display: false) }
     }
 
+    /// Spotify takes the left and moves scores to the right. Without it, two games go on either side of the camera,
+    /// and a single game stays together on the left unless it's set to split. Everything else goes on the right.
     private var compactItems: (leading: [CompactItem], trailing: [CompactItem]) {
         let shown = sports.barGames.prefix(2)
         let others = otherItems
@@ -1045,13 +1055,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let games = shown.map { CompactItem.game($0.id) }
             // A question from an agent keeps its place on the bar, ahead of the second score.
             let asking = jobs.foremost?.state == .needsYou ? Array(others.prefix(1)) : []
-            return ([.music], Array((asking + games + others.dropFirst(asking.count)).prefix(2)))
+            return ([.music], Array((asking + games + Array(others.dropFirst(asking.count))).prefix(2)))
         }
         guard let first = shown.first else { return ([], Array(others.prefix(2))) }
         let extra = Array(others.prefix(1))
         if let second = shown.dropFirst().first {
             return ([.game(first.id)], [.game(second.id)] + extra)
         }
+        guard presentation.splitsSingleGame else { return ([.game(first.id)], Array(others.prefix(2))) }
         return ([.team(first.id, home: true)], [.team(first.id, home: false)] + extra)
     }
 
@@ -1147,7 +1158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             contentHeight = height + IslandPresentation.bottomPadding
         case .dashboard:
             let available = top - screen.visibleFrame.minY - barHeight - 12
-            (sportsHeight, contentHeight) = dashboardSize(available: available, hasMusic: presentation.showsMusic(spotify.track))
+            (sportsHeight, contentHeight) = dashboardSize(available: available, hasMusic: hasMusic)
         }
         let grip: CGFloat = idle && !bareNotch ? 5 : 0
         let height = barHeight + contentHeight + grip
@@ -1184,7 +1195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } + IslandPresentation.gameSpacing * CGFloat(max(0, games.count - 1))
         let timerHeight = presentation.timerSetupOpen ? IslandPresentation.timerSetupHeight
             : (presentation.showsTimer(timers) ? IslandPresentation.activityHeight : 0)
-        let jobCount = presentation.dashboardJobs(jobs).count
+        let jobCount = jobs.visible.count
         let hasBatteries = presentation.showsAll && glances.showsDevices && !devices.visible.isEmpty
         // Each section includes trailing spacing except the last one.
         let controls = presentation.showsAll ? IslandPresentation.controlsHeight + spacing + presentation.askSpace : 0

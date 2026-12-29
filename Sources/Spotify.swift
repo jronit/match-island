@@ -211,7 +211,9 @@ final class Spotify: ObservableObject {
     private var pausedTrack: Track?
     private var pausedAt: Date?
     private var pauseTimer: Timer?
-    var pauseMinutes = 2 {
+    static let neverHides = -1
+    /// How long a paused track stays, or `neverHides`.
+    var pauseMinutes = neverHides {
         didSet {
             guard pauseMinutes != oldValue else { return }
             pauseTimer?.invalidate()
@@ -227,7 +229,9 @@ final class Spotify: ObservableObject {
             let start = pausedAt ?? Date()
             pausedAt = start
             let deadline = start.addingTimeInterval(Double(pauseMinutes) * 60)
-            if deadline <= Date() {
+            if pauseMinutes == Self.neverHides {
+                // Stays until Spotify quits.
+            } else if deadline <= Date() {
                 newTrack = nil
             } else if pauseTimer == nil {
                 let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in

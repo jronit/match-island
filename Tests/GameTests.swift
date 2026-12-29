@@ -141,7 +141,7 @@ import SwiftUI
         let v = win.contentView!.superview!; let r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: r)
         if page == "board" {
           @MainActor func tap(_ p: CGPoint) async { for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { win.sendEvent(NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: win.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!); try? await Task.sleep(for: .milliseconds(80)) } }
-          for (x, n) in [(300.0, "name"), (762.0, "arrow")] { await tap(CGPoint(x: x, y: h - 185)); try? await Task.sleep(for: .milliseconds(500))
+          for (x, n) in [(300.0, "name"), (762.0, "arrow")] { await tap(CGPoint(x: x, y: h - 265)); try? await Task.sleep(for: .milliseconds(500))
             ok(d.presentation.gamesPath.count == 1, "clicking a listed game's \(n) opens it (\(d.presentation.gamesPath.count))"); d.presentation.gamesPath = []; try? await Task.sleep(for: .seconds(1)) }
         }
         try? r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(out)/\(String(format: "%02d", i))-\(f)-\(page!)-\(Int(w)).png")); win.orderOut(nil)

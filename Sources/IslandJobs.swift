@@ -115,10 +115,8 @@ final class IslandJobs: ObservableObject {
     static let visibleLimit = 4
 
     /// Oldest first, so rows never trade places. Running jobs make way when there are too many.
-    var visible: [Job] { visibleJobs(activeOnly: false) }
-
-    func visibleJobs(activeOnly: Bool) -> [Job] {
-        let shown = activeOnly ? shown.filter { !$0.finished } : shown
+    var visible: [Job] {
+        let shown = shown
         let extra = shown.count - Self.visibleLimit
         guard extra > 0 else { return shown }
         let left = Set(shown.filter { $0.state == .working }.suffix(extra).map(\.id))
