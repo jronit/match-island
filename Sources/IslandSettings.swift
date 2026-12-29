@@ -78,12 +78,12 @@ struct IslandSettings: View {
                     Spacer()
                     if presentation.enabled(.games) {
                         Picker("Single Game Score", selection: $presentation.splitsSingleGame) {
-                            Text("Together").tag(false)
                             Text("Split").tag(true)
+                            Text("Together").tag(false)
                         }
                         .pickerStyle(.segmented)
                         .fixedSize()
-                        .help("With one live game, keep its score together on the left of the camera, or put a team on each side.")
+                        .help("With one live game, put a team on each side of the camera, or keep the score together on the left.")
                     }
                 }
                 .padding(.horizontal, 20).padding(.vertical, 12)

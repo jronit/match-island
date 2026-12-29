@@ -570,6 +570,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.isMovable = false
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
+        // Setting this at all makes the window take every click inside it. Otherwise one on its clear edges, or where
+        // it was a moment ago while it shrinks, would land on whatever is behind it, such as a browser tab.
+        panel.ignoresMouseEvents = false
 
         let host = IslandHost(rootView: IslandView(
             spotify: spotify, sports: sports, calendar: calendar, timers: timers, jobs: jobs,
@@ -1046,7 +1049,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Spotify takes the left and moves scores to the right. Without it, two games go on either side of the camera,
-    /// and a single game stays together on the left unless it's set to split. Everything else goes on the right.
+    /// and a single game has a team on each side unless it's set to stay together. Everything else goes on the right.
     private var compactItems: (leading: [CompactItem], trailing: [CompactItem]) {
         let shown = sports.barGames.prefix(2)
         let others = otherItems

@@ -607,10 +607,12 @@ struct QuietTextButton: View {
                 .font(small ? IslandStyle.caption : .system(size: 13, weight: .semibold))
                 .foregroundStyle(selected || hovering ? IslandStyle.text : IslandStyle.muted)
                 .fixedSize()
-                .padding(.vertical, 4)
+                .padding(.vertical, 6).padding(.horizontal, 4)
                 .contentShape(Rectangle())
         }
         .buttonStyle(CardButtonStyle())
+        // The extra room to click doesn't move anything.
+        .padding(.vertical, -2).padding(.horizontal, -4)
         .onHover { hovering = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

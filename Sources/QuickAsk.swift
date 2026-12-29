@@ -447,11 +447,16 @@ struct QuickAskBar: View {
     let setEditing: (Bool) -> Void
     @FocusState private var focused: Bool
 
+    /// Without a frame, only the drawn lines of an icon would take clicks.
+    private func icon(_ name: String) -> some View {
+        Image(systemName: name).frame(width: 30, height: 34).contentShape(Rectangle())
+    }
+
     var body: some View {
         if ask.enabled {
             VStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    Button(action: ask.openSettings) { Image(systemName: "sparkles") }
+                HStack(spacing: 2) {
+                    Button(action: ask.openSettings) { icon("sparkles") }
                         .help("Quick Ask settings · \(ask.provider.rawValue)")
                         .accessibilityLabel("Quick Ask settings")
                     if editing && !ask.busy {
@@ -477,18 +482,18 @@ struct QuickAskBar: View {
                         ProgressView().controlSize(.small)
                     }
                     if editing || !ask.question.isEmpty {
-                        Button { ask.clear(); setEditing(false) } label: { Image(systemName: "xmark") }
+                        Button { ask.clear(); setEditing(false) } label: { icon("xmark") }
                             .accessibilityLabel(ask.busy ? "Cancel request" : "Clear question")
                     }
                     if !ask.busy {
-                        Button { ask.submit() } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 18)) }
+                        Button { ask.submit() } label: { icon("arrow.up.circle.fill").font(.system(size: 18)) }
                             .disabled(ask.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             .accessibilityLabel("Ask")
                     }
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 13))
-                .padding(.horizontal, 11)
+                .padding(.horizontal, 5)
                 .frame(height: 34)
                 .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 11))
                 if !ask.answer.isEmpty {

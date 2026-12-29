@@ -141,12 +141,13 @@ import SwiftUI
       var late = x3
       late.secondsLeft = 89 * 60
       set(false, [a, b, late]); expect("g3 | g1", "the latest game gets priority")
-      set(false, [a]); expect("g1 | ", "one game stays together on the left")
-      set(false, [a], job: [run], timer: true); expect("g1 | timer job", "which leaves the right side for two other things")
-      d.presentation.splitsSingleGame = true; ok(IslandPresentation().splitsSingleGame, "the choice is kept")
-      expect("home1 | away1 timer", "split, one other thing fits"); set(false, [a]); expect("home1 | away1", "one game, split")
+      UserDefaults.standard.removeObject(forKey: IslandPresentation.splitKey); ok(IslandPresentation().splitsSingleGame, "a single game splits unless asked otherwise"); d.presentation.splitsSingleGame = true
+      set(false, [a]); expect("home1 | away1", "one game has a team on each side")
+      set(false, [a], job: [run], timer: true); expect("home1 | away1 timer", "with room for one other thing")
+      d.presentation.splitsSingleGame = false; ok(!IslandPresentation().splitsSingleGame, "the choice is kept")
+      expect("g1 | timer job", "together, two other things fit"); set(false, [a]); expect("g1 | ", "one game, together on the left")
       set(false, [a, b]); expect("g1 | g2", "two games look the same either way"); set(true, [a]); expect("music | g1", "so does one beside Spotify")
-      d.presentation.splitsSingleGame = false
+      d.presentation.splitsSingleGame = true
       let player = Spotify()
       ok(player.pauseMinutes == Spotify.neverHides && IslandPresentation().pauseMinutes == Spotify.neverHides, "a paused song stays unless asked otherwise")
       let paused = Track(id: t.id, title: t.title, artist: t.artist, artworkURL: nil, duration: t.duration, position: 1, playing: false, sampledAt: .now)
@@ -188,6 +189,7 @@ import SwiftUI
       set(true, [a, b]); d.sports.starred = [a.id, b.id]; (w, f) = window(.compact); try? await Task.sleep(for: .seconds(0.8)); l = d.presentation.layout; ok(l.musicControlsFrame.maxX <= f.minX + l.leadingWing && f.minX + l.leadingWing - l.musicControlsFrame.maxX <= 10, "Spotify's controls sit next to the camera")
       set(false, [a, b]); d.sports.starred = []; forceHover = true; (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1))
       let star = CGPoint(x: IslandPresentation.contentInset - 8, y: f.height - bar0 - 21); await click(w, star); ok(d.sports.barGames.map(\.id) == [b.id], "clicking the star takes the game off the bar"); await click(w, star); ok(d.sports.isStarred(a), "clicking again puts it back")
+      for (x, n) in [(IslandPresentation.contentInset + 4, "inside"), (IslandPresentation.contentInset - 18, "outside")] { await click(w, CGPoint(x: x, y: star.y)); ok(!d.sports.isStarred(a) && opened.isEmpty, "a click just \(n) the star counts"); await click(w, CGPoint(x: x, y: star.y)) }
       ok(d.presentation.layout.sportsHeight == IslandPresentation.gameHeight, "two games share a row")
       set(false, [a, b, x3])
       ok(d.panelLayout(for: .dashboard)?.sportsHeight == 2 * IslandPresentation.gameHeight + IslandPresentation.gameSpacing, "three games take two rows")
@@ -301,6 +303,12 @@ import SwiftUI
         tap(NSPoint(x: IslandPresentation.contentInset - 8, y: p.frame.height - 2))
         try? await Task.sleep(for: .seconds(0.5))
         ok(ad.presentation.showsAll && ad.presentation.askSpace > 0, "Show more reveals Quick Ask")
+        // near misses
+        tap(NSPoint(x: IslandPresentation.contentInset + 15, y: ad.presentation.askSpace + IslandPresentation.bottomPadding + IslandPresentation.controlsHeight + 4)); try? await Task.sleep(for: .seconds(0.4))
+        ok(ad.presentation.utility == .shelf, "a click just above a tool's icon counts"); ad.setUtility(nil); try? await Task.sleep(for: .seconds(0.4))
+        ad.presentation.ask.question = "hi"; try? await Task.sleep(for: .seconds(0.3))
+        tap(NSPoint(x: p.frame.width - IslandPresentation.contentInset - 5 - 30 - 2 - 4, y: IslandPresentation.bottomPadding + 28)); try? await Task.sleep(for: .seconds(0.3))
+        ok(ad.presentation.ask.question.isEmpty, "so does one beside Quick Ask's x, not only on its lines")
         rv.setTimerSetup(true); ok(!p.canBecomeKey, "never takes the keyboard on its own"); try? await Task.sleep(for: .seconds(0.6))
         @MainActor func tap(_ q: NSPoint) { for k in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { p.sendEvent(NSEvent.mouseEvent(with: k, location: q, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: p.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!) } }
         @MainActor func type(_ t: String, _ code: UInt16 = 0) { p.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: p.windowNumber, context: nil, characters: t, charactersIgnoringModifiers: t, isARepeat: false, keyCode: code)!) }

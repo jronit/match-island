@@ -56,7 +56,7 @@ The gear opens **General** at the bottom of the sidebar. Select a feature to swi
 
 ## The island
 
-With one live game, the score sits left of the camera. To put a team on each side instead, set **Games → Single Game Score** to **Split**. With two games, one goes on each side. Spotify takes the left while it’s showing and moves scores to the right. It stays when paused, unless you choose a delay in **Music → Hide Paused Spotify**. Hover near the top center of the screen to open the dashboard. Games appear two per row. With an odd number, the main game gets a whole row, with team names and the full scoring play.
+With one live game, the home team and score sit left of the camera and the away team’s on the right. To keep the score together on the left instead, set **Games → Single Game Score** to **Together**. With two games, one goes on each side. Spotify takes the left while it’s showing and moves scores to the right. It stays when paused, unless you choose a delay in **Music → Hide Paused Spotify**. Hover near the top center of the screen to open the dashboard. Games appear two per row. With an odd number, the main game gets a whole row, with team names and the full scoring play.
 
 <p align="center">
   <a href="docs/images/dashboard.jpg"><img src="docs/images/dashboard.jpg" width="554" alt="Expanded dashboard with Spotify, a Zoom meeting, Liverpool versus Manchester United and Thunder versus Pistons"></a>

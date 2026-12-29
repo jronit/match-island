@@ -90,7 +90,7 @@ final class IslandPresentation: ObservableObject {
         didSet { UserDefaults.standard.set(pauseMinutes, forKey: Self.pauseKey) }
     }
     /// Puts each team of a single game on its own side of the camera, instead of the whole score on the left.
-    @Published var splitsSingleGame = UserDefaults.standard.bool(forKey: splitKey) {
+    @Published var splitsSingleGame = UserDefaults.standard.object(forKey: splitKey) as? Bool ?? true {
         didSet { UserDefaults.standard.set(splitsSingleGame, forKey: Self.splitKey) }
     }
     @Published var powerOptionsOpen = false
@@ -847,14 +847,14 @@ struct IslandView: View {
                 }
             }
             // Room for a highlight's edges and the close buttons, which the scroll view would otherwise clip.
-            .padding(.horizontal, Closable.margin)
-            .padding(.trailing, scrollBar)
+            .padding(.horizontal, Closable.margin + Closable.outside)
+            .padding(.trailing, scrollBar - Closable.outside)
             .padding(.vertical, Highlight.outset.height)
         }
         .scrollIndicators(.automatic)
         .frame(height: layout.sportsHeight + Highlight.outset.height * 2)
-        .padding(.horizontal, -Closable.margin)
-        .padding(.trailing, -scrollBar)
+        .padding(.horizontal, -Closable.margin - Closable.outside)
+        .padding(.trailing, -scrollBar + Closable.outside)
         .padding(.vertical, -Highlight.outset.height)
         .onDisappear {
             catchUpHover?.cancel()
@@ -921,7 +921,7 @@ struct IslandView: View {
             .accessibilityAction(named: Text(recent == nil ? "Show recent scoring plays" : "Hide recent scoring plays")) {
                 if game.isLive { setCatchUpGame(recent == nil ? game.id : nil) }
             }
-            .modifier(Closable(label: game.isReplay ? "Close this replay" : "Stop following this game",
+            .modifier(Closable(label: game.isReplay ? "Close this replay" : "Stop following this game", inside: 6,
                                rowHeight: IslandPresentation.gameHeight, hoverChanged: { hovering in
                 gameHovered(game, hovering)
             }, starred: game.isLive && !game.isReplay ? sports.isStarred(game) : nil,
@@ -1177,7 +1177,7 @@ struct IslandView: View {
                 .frame(width: 30, height: 26)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(IslandIconButtonStyle())
+        .iconButton(outset: CGSize(width: 9, height: 4))
         .accessibilityLabel(label)
         .help(label)
     }
@@ -1321,7 +1321,8 @@ struct IslandView: View {
                 .frame(width: 30, height: 26)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(IslandIconButtonStyle(active: active))
+        // Meets its neighbors, and reaches into the gaps above and below.
+        .iconButton(active: active, outset: CGSize(width: 2, height: 7))
         .accessibilityLabel(label)
         .accessibilityAddTraits(active ? [.isSelected] : [])
         .help(label)
@@ -1364,6 +1365,8 @@ enum HiddenItems {
 /// Marks something that became urgent while the dashboard was open, without moving it.
 private struct CloseButton: View {
     let label: String
+    /// Extra room to click on either side of the icon.
+    var reach = EdgeInsets()
     let action: () -> Void
     @State private var hovering = false
 
@@ -1373,6 +1376,7 @@ private struct CloseButton: View {
                 .font(.system(size: 8, weight: .bold))
                 .foregroundStyle(hovering ? IslandStyle.text : IslandStyle.faint)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(reach)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1384,6 +1388,7 @@ private struct CloseButton: View {
 
 private struct StarButton: View {
     let starred: Bool
+    var reach = EdgeInsets()
     let action: () -> Void
     @State private var hovering = false
 
@@ -1393,6 +1398,7 @@ private struct StarButton: View {
                 .font(.system(size: 8, weight: .semibold))
                 .foregroundStyle(hovering ? IslandStyle.text : (starred ? IslandStyle.muted : IslandStyle.faint))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(reach)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1451,7 +1457,11 @@ private struct CornerButton: View {
 /// Shows a small close button in the margin while the pointer is on a row, so nothing in the row moves.
 struct Closable: ViewModifier {
     static let margin: CGFloat = 16
+    /// How far past the margin the buttons can be clicked. Two of these fill the gap between paired games.
+    static let outside: CGFloat = 4
     let label: String
+    /// How far into the row they can be clicked. Only for rows without a button of their own there.
+    var inside: CGFloat = 0
     var rowHeight = IslandPresentation.activityHeight
     var hoverChanged: (Bool) -> Void = { _ in }
     /// Whether the row is starred, if it can be.
@@ -1462,24 +1472,26 @@ struct Closable: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .padding(.horizontal, Self.margin)
+            .padding(.horizontal, Self.margin + Self.outside)
             .contentShape(Rectangle())
             .overlay(alignment: .topTrailing) {
                 if hovering {
-                    CloseButton(label: label, action: close).frame(width: Self.margin, height: rowHeight)
+                    CloseButton(label: label, reach: EdgeInsets(top: 0, leading: inside, bottom: 0, trailing: Self.outside), action: close)
+                        .frame(width: inside + Self.margin + Self.outside, height: rowHeight)
                 }
             }
             .overlay(alignment: .topLeading) {
                 // A chosen game keeps its star, so it's clear which ones the small island shows.
                 if let starred, starred || hovering {
-                    StarButton(starred: starred, action: toggleStar).frame(width: Self.margin, height: rowHeight)
+                    StarButton(starred: starred, reach: EdgeInsets(top: 0, leading: Self.outside, bottom: 0, trailing: inside), action: toggleStar)
+                        .frame(width: Self.outside + Self.margin + inside, height: rowHeight)
                 }
             }
             .onHover {
                 hovering = $0
                 hoverChanged($0)
             }
-            .padding(.horizontal, -Self.margin)
+            .padding(.horizontal, -Self.margin - Self.outside)
             .accessibilityAction(named: Text(label), close)
     }
 }

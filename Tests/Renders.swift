@@ -179,7 +179,7 @@ import SwiftUI
       for n in 1...5 { reset(); d.sports.liveGames = Array([g1,g2,g3,g4,g5].prefix(n)); d.sports.latestPlays = [g1.id: playA]; d.presentation.showsAll = false; await snap("ga-games-\(n)", .dashboard) }
       reset(); d.sports.liveGames = [g1,g2,g3]; d.sports.latestPlays = [g1.id: playA, g2.id: ScoringPlay(player: "Anthony Edwards", description: "Edwards makes 26-foot three point pullup jump shot"), g3.id: ScoringPlay(player: "Jalen Hurts", description: "1 yard run · PHI · 2:00")]; await snap("gb-plays", .dashboard); d.presentation.lifted = .game(g2.id); await snap("gc-scored", .dashboard)
       d.presentation.lifted = nil; d.sports.liveGames = [g2,g1]; d.presentation.catchUpGameID = g1.id; await snap("gd-catchup", .dashboard)
-      reset(); d.sports.liveGames = [g1]; await snap("ge-bar-together", .compact); d.presentation.splitsSingleGame = true; await snap("gf-bar-split", .compact); d.presentation.splitsSingleGame = false; d.sports.liveGames = [g1,g2]; await snap("gg-bar-two", .compact)
+      reset(); d.sports.liveGames = [g1]; await snap("ge-bar-split", .compact); d.presentation.splitsSingleGame = false; await snap("gf-bar-together", .compact); d.presentation.splitsSingleGame = true; d.sports.liveGames = [g1,g2]; await snap("gg-bar-two", .compact)
       exit(0)
     }
     app.run()
