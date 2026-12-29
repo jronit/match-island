@@ -124,6 +124,7 @@ enum AgendaLine: Identifiable, Equatable {
 /// fills in around that same row. Any event unfolds its details right below itself.
 struct CalendarPane: View {
     @ObservedObject var calendar: MeetingCalendar
+    var activeOnly = false
     let isOpen: Bool
     let day: AgendaDay
     let expanded: String?
@@ -142,9 +143,10 @@ struct CalendarPane: View {
 
     // MARK: Contents
 
-    private static func lines(_ calendar: MeetingCalendar, isOpen: Bool, day: AgendaDay, expanded: String?) -> [AgendaLine] {
+    private static func lines(_ calendar: MeetingCalendar, activeOnly: Bool, isOpen: Bool, day: AgendaDay, expanded: String?) -> [AgendaLine] {
         guard isOpen else {
             let rows = calendar.rows
+            if activeOnly { return rows.map { .event($0) } }
             return (rows.isEmpty ? [calendar.next].compactMap { $0 } : rows).map { .event($0) }
         }
         let events = calendar.events(on: day)
@@ -165,8 +167,8 @@ struct CalendarPane: View {
         return min(total, isExpanded ? expandedLimit : listLimit)
     }
 
-    static func height(_ calendar: MeetingCalendar, isOpen: Bool, day: AgendaDay, expanded: String?) -> CGFloat {
-        let lines = lines(calendar, isOpen: isOpen, day: day, expanded: expanded)
+    static func height(_ calendar: MeetingCalendar, activeOnly: Bool = false, isOpen: Bool, day: AgendaDay, expanded: String?) -> CGFloat {
+        let lines = lines(calendar, activeOnly: activeOnly, isOpen: isOpen, day: day, expanded: expanded)
         guard isOpen else { return height(of: lines, expanded: expanded) }
         guard calendar.hasAccess else { return rowHeight }
         return headerHeight + spacing + (showsStrip(calendar, day) ? stripHeight + spacing : 0)
@@ -202,7 +204,7 @@ struct CalendarPane: View {
             }
             .frame(height: Self.rowHeight)
         } else {
-            let lines = Self.lines(calendar, isOpen: isOpen, day: day, expanded: expanded)
+            let lines = Self.lines(calendar, activeOnly: activeOnly, isOpen: isOpen, day: day, expanded: expanded)
             VStack(alignment: .leading, spacing: Self.spacing) {
                 if isOpen { header.transition(Self.reveal) }
                 if isOpen, lines.isEmpty {
@@ -605,10 +607,12 @@ struct QuietTextButton: View {
                 .font(small ? IslandStyle.caption : .system(size: 13, weight: .semibold))
                 .foregroundStyle(selected || hovering ? IslandStyle.text : IslandStyle.muted)
                 .fixedSize()
-                .padding(.vertical, 4)
+                .padding(.vertical, 6).padding(.horizontal, 4)
                 .contentShape(Rectangle())
         }
         .buttonStyle(CardButtonStyle())
+        // The extra room to click doesn't move anything.
+        .padding(.vertical, -2).padding(.horizontal, -4)
         .onHover { hovering = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

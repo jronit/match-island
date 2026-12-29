@@ -39,12 +39,14 @@ Match Island is a native SwiftUI app for macOS 14 or later. With Xcode or the Xc
 open "dist/Build.noindex/Match Island.app"
 ```
 
-Open **Following** to pick a team, play a song in the Spotify desktop app, or choose **Meetings → Connect Calendar**. Each works independently. To see a goal without waiting for a live game, open **Score Alerts** and use the replay button.
+Open **Games → Following** to pick a team, play a song in the Spotify desktop app, or choose **Meetings → Connect Calendar**. Each works independently. To see a goal without waiting for a live game, open **Games → Score Alerts** and use the replay button.
 
 <details>
 <summary><strong>Start at login, hide the island or quit</strong></summary>
 
-The gear on the island opens **General**. Turn on **Launch at Login** to start quietly. The power button lets you **Hide** or **Quit**. If you hide the island, choose **Show Island** from the Match Island menu bar icon.
+**General → Show Idle Indent** is on by default. Turn it off to hide the idle indicator and open the dashboard only inside the notch. Displays without a camera cutout use a small area at the top center. Active controls and alerts remain visible.
+
+The gear opens **General** at the bottom of the sidebar. Select a feature to switch it on or off and adjust its options. **Games** includes the schedule, **Following**, and **Score Alerts**. Turn on **Launch at Login** to start quietly. The power button lets you **Hide** or **Quit**. If you hide the island, choose **Show Island** from the Match Island menu bar icon.
 
 <p align="center">
   <a href="docs/images/general.png"><img src="docs/images/general.png" width="590" alt="General settings for showing the island, launching at login, clipboard history, media keys and battery indicators"></a>
@@ -54,11 +56,13 @@ The gear on the island opens **General**. Turn on **Launch at Login** to start q
 
 ## The island
 
-The compact bar shows a live score to the left of the camera. While Spotify plays, its controls take the left and the score moves to the right. **General → Scores on the Right** keeps the score on the right all the time. Coding agents, countdowns and meetings always sit on the right, so a running job never moves a score. Hover near the top center of the screen to see the full dashboard.
+With one live game, the home team and score sit left of the camera and the away team’s on the right. To keep the score together on the left instead, set **Games → Single Game Score** to **Together**. With two games, one goes on each side. Spotify takes the left while it’s showing and moves scores to the right. It stays when paused, unless you choose a delay in **Music → Hide Paused Spotify**. Hover near the top center of the screen to open the dashboard. Games appear two per row. With an odd number, the main game gets a whole row, with team names and the full scoring play.
 
 <p align="center">
   <a href="docs/images/dashboard.jpg"><img src="docs/images/dashboard.jpg" width="554" alt="Expanded dashboard with Spotify, a Zoom meeting, Liverpool versus Manchester United and Thunder versus Pistons"></a>
 </p>
+
+Hover to see everything on the bar: music, live games, meetings about to start or under way, timers and jobs. Click the down arrow in the upper-left corner for upcoming events, device batteries, tools and Quick Ask. Click the up arrow in the same corner to return to active items. Match Island remembers this choice when the notch closes and when the app restarts. When nothing is active, the full dashboard opens automatically and the arrow stays hidden until activity resumes.
 
 **Pin** the dashboard to keep it open when the pointer leaves. Hover over a row and click **×** to hide it. Open **Show hidden** and choose **Restore** to bring it back.
 
@@ -79,11 +83,36 @@ Hover over an alert to hold it open. Click anywhere outside it, or **×**, to cl
 
 </details>
 
+## Quick Ask
+
+Expand the island, click the down arrow and click the sparkles beside the question box, or open **Settings → Quick Ask**. Choose a provider and enter its model ID. The app remembers a separate model for each provider.
+
+- **ChatGPT** — Click **Continue with ChatGPT**, authorize Match Island in your browser, and return to Quick Ask to pick a model. [OpenAI’s sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) requires an eligible account and permission to use your ChatGPT plan. Usage counts toward your plan or credits. Use **Sign Out** to disconnect.
+- **OpenRouter** — Click **Sign in with OpenRouter** and approve the connection in your browser. Enter a model ID such as `openai/gpt-4.1-mini`. OpenRouter credits are separate from your chat subscription. Manual keys are under **Advanced**.
+- **OpenAI API, Claude, or Gemini** — For direct API access, enter the provider’s key and click **Save Key**. API usage can incur charges separately from a chat subscription. Select **ChatGPT** for ChatGPT plan access.
+- **Ollama** — Run [Ollama locally](https://docs.ollama.com/api/openai-compatibility) on port 11434 and enter an installed model name. No API key is needed for the local endpoint.
+
+Keep the Quick Ask settings page open during browser sign-in. The browser returns to a temporary callback on this Mac. Sign-in times out after five minutes.
+
+Click the field, type up to 500 characters, and press **Return** or click the arrow. Quick Ask handles each question independently.
+
+Each question goes directly to your selected model with a brief answer instruction and your local date, time and time zone. No prior messages are included. ChatGPT and OpenAI API requests offer native web search on every turn. The model decides whether to search. Availability and charges depend on your model and plan. Quick Ask displays the full answer and any returned source links. Provider errors appear directly. OpenRouter and Ollama receive standard chat requests. Match Island sends no questions to a separate search service.
+
+Quick Ask displays **bold**, *italics*, inline code and clickable source domains. Equations enclosed in `\(…\)` or `$…$` appear inline. Use `\[…\]` or `$$…$$` for display equations. The bundled [KaTeX renderer](Resources/KaTeX-LICENSE.txt) formats the math locally. Unsupported expressions fall back to text.
+
+Click **×** to cancel or clear, or press **Escape** while editing. Closing the dashboard clears the question and reply. The box stays hidden during Mirror mode. Turn off **Show Quick Ask** to remove it entirely.
+
+Credentials are saved per provider in macOS Keychain with synchronization disabled. Each checkout uses a separate ChatGPT Keychain entry and registration. The build generates a random identifier in the ignored `.build/installation-id` file. Rebuilding keeps the same identifier. A fresh clone or removing that file requires a new sign-in. The identifier alone cannot authorize requests. Do not share your macOS account, Keychain, or local build folder.
+
+If macOS asks whether Match Island can access its Quick Ask item, choose **Always Allow** to remember access for that item in your macOS account. A different signing identity, a new Keychain item or a locked Keychain can prompt again. To revoke a connection, remove its authorization in ChatGPT settings.
+
+**Remove Local Key** deletes the selected provider’s local credential. Revoke the key with the provider to disable it elsewhere. Match Island skips clipboard capture while Quick Ask settings are visible. A remote provider may retain submitted questions under its own policy.
+
 ## Live sports
 
 ### Find a game and follow it
 
-Click the **Sports** button beside the gear. In **Games**, pick a date and use the league menu to narrow the schedule. Click **Follow** for one matchup, or open **Following** to search for a team, league or entire sport.
+Click the **Sports** button in the left-hand tools group. In **Games**, pick a date and use the league menu to narrow the schedule. Click **Follow** for one matchup, or open **Games → Following** to search for a team, league or entire sport.
 
 <p align="center">
   <a href="docs/images/games.png"><img src="docs/images/games.png" width="49%" alt="Games grouped by league, with a date strip, live scores and Follow buttons"></a>
@@ -94,7 +123,7 @@ Match Island covers the Premier League, La Liga, Bundesliga, Serie A, Ligue 1, C
 
 ### Choose the score beside the camera
 
-When several games you follow are live, the bar shows two, both on the left of the camera. Those have a **★**. Click it to take a game off the bar, or hover over another game and click its **☆** to show that one. The first star gets the main spot, nearest the camera, and the second goes outside it. While Spotify plays, both move to the right. A third replaces the oldest star. Stars clear when the game ends.
+With several live games, the bar shows one game on each side when Spotify is hidden. The two games furthest through regulation appear automatically, with overtime taking priority. Your manual stars take precedence. Click **★** to remove a game from the bar or **☆** to show it. A third star replaces the oldest. Stars clear when the game ends.
 
 <p align="center">
   <a href="docs/images/favorites.jpg"><img src="docs/images/favorites.jpg" width="520" alt="A star beside Thunder versus Pistons selects that game for the compact bar"></a>
@@ -132,7 +161,7 @@ In soccer, open **Lineups** to see both teams in formation, with substitutions a
 
 ### From the game to the season
 
-An NBA **Summary** shows the score by quarter and the leaders in points, rebounds and assists. To see where a team ranks, open its league under **Following** and choose **Standings**. Your teams are highlighted. Click a team to see its fixtures.
+An NBA **Summary** shows the score by quarter and the leaders in points, rebounds and assists. To see where a team ranks, open its league under **Games → Following** and choose **Standings**. Your teams are highlighted. Click a team to see its fixtures.
 
 <p align="center">
   <a href="docs/images/leaders.png"><img src="docs/images/leaders.png" width="49%" alt="Thunder and Pistons quarter scores and game leaders"></a>
@@ -149,12 +178,12 @@ Follow a team or an individual game to get a reminder ten minutes before it star
   <a href="docs/images/pregame.jpg"><img src="docs/images/pregame.jpg" width="510" alt="Thunder versus Pistons starts in ten minutes on ESPN and ABC"></a>
 </p>
 
-League-wide follows skip pregame reminders. With no live games, the dashboard shows your next game within the coming week. Open a pregame page to check recent form, venue and broadcast details.
+League-wide follows skip pregame reminders. Click the down arrow to see your next game within the coming week. Open a pregame page to check recent form, venue and broadcast details.
 
 <details>
 <summary><strong>Which plays trigger a score alert?</strong></summary>
 
-In **Settings → Score Alerts**, choose **Goals and key score changes** (default), **Every score change** or **Off**. The **Before a game starts** switch works separately.
+In **Settings → Games → Score Alerts**, choose **Goals and key score changes** (default), **Every score change** or **Off**. The **Before a game starts** switch works separately.
 
 | Sport | Default alerts |
 | --- | --- |
@@ -170,7 +199,7 @@ Close finishes cover the last two minutes of the fourth quarter or overtime, inc
 
 ## Spotify
 
-Play a track in **Spotify for Mac** and allow the Automation prompt. Click play or pause beside the camera. Hover to skip tracks or drag the progress bar to seek. Click the cover or track name to bring Spotify forward.
+Play a track in **Spotify for Mac** and allow the Automation prompt. When only Spotify is showing, the cover and playback bars sit left of the camera, with play/pause and next track on the right. With other activities, play/pause stays beside the cover. Hover to see all playback controls. Click the timeline to jump to a position, or drag to preview a time and release to seek. Click the cover or track name to bring Spotify forward.
 
 <p align="center">
   <a href="docs/images/player.jpg"><img src="docs/images/player.jpg" width="850" alt="Two tracks showing how the album cover changes the player glow and progress bar from pink to teal"></a>
@@ -253,7 +282,7 @@ Use **⌘-click** to add or remove items, **Shift-click** for a range, or drag s
   <a href="docs/images/clipboard.jpg"><img src="docs/images/clipboard.jpg" width="850" alt="Clipboard history with text, a link, a command and an image, then a selected copy with Keep available"></a>
 </p>
 
-Clipboard history is on by default. It clears when you quit and skips remote copies and items marked private. Apps don’t always mark sensitive text, so turn off **General → Clipboard History** if you don’t want copies collected.
+Clipboard history is on by default. It clears when you quit and skips remote copies and items marked private. Apps don’t always mark sensitive text, so turn off **Shelf → Clipboard History** if you don’t want copies collected.
 
 The Shelf survives a restart, including saved text. Generated files live in `~/Library/Caches/Match Island`. Once removed from the Shelf, they’re eligible for cleanup on the first launch after two days.
 
@@ -281,7 +310,7 @@ When time runs out, choose **+5 min** or **Dismiss**.
 
 ### Volume and brightness
 
-Choose **General → Volume and Brightness → Allow Access…** and enable Match Island in Accessibility. Volume, mute and brightness now appear beside the camera. Hold **⇧ Shift + ⌥ Option** for smaller steps.
+Choose **Settings → Volume & Brightness → Allow Access…** and enable Match Island in Accessibility. Volume, mute and brightness now appear beside the camera. Hold **⇧ Shift + ⌥ Option** for smaller steps.
 
 <p align="center">
   <a href="docs/images/levels.jpg"><img src="docs/images/levels.jpg" width="850" alt="Compact volume and display brightness indicators beside music controls"></a>
@@ -303,7 +332,7 @@ Open the dashboard for up to four battery rings, lowest first. Earbuds get separ
   <a href="docs/images/batteries.jpg"><img src="docs/images/batteries.jpg" width="520" alt="Separate left and right AirPods battery rings, case charge and a red 18 percent Mac battery"></a>
 </p>
 
-Hover for a device name. Click **×** to hide the rings until devices reconnect or recharge, or turn off **General → Headphones and Battery**.
+Hover for a device name. Click **×** to hide the rings until devices reconnect or recharge, or turn off **Settings → Headphones & Battery**.
 
 ## Mirror
 
@@ -399,7 +428,9 @@ The harness uses isolated preferences, sample events and offscreen windows. Timi
 <details>
 <summary><strong>Local signing and macOS compatibility</strong></summary>
 
-[build.sh](build.sh) signs the local app with an identifier-based requirement so permissions can survive rebuilds. Another local program could claim that identifier. Use certificate-based signing before distributing the app.
+For stable local signing across rebuilds, keep the same signing certificate and private key in your Mac’s Keychain. Put the certificate’s 40-character SHA-1 fingerprint from `security find-identity -p codesigning` in `.build/signing-identity` on its own line. This ignored file contains only a certificate identifier. Never put a private key in the checkout. [build.sh](build.sh) uses the configured identity for the app and helper, verifies the app signature, and stops if the certificate is unavailable.
+
+A checkout without this file uses ad hoc signing. Rebuilding an ad hoc app can cause macOS to ask for permission again. Keep both `.build/signing-identity` and `.build/installation-id` when cleaning build products. Local self-signed identities are for development on your own Mac. Use Developer ID signing and notarization for distribution.
 
 Brightness control uses the private DisplayServices framework. If a macOS update removes the required functions, the keys fall back to macOS.
 

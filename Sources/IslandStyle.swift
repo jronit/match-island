@@ -63,6 +63,15 @@ struct CardButtonStyle: ButtonStyle {
     }
 }
 
+extension View {
+    /// An icon button that takes clicks a little beyond its edges, without changing how it looks or moving anything.
+    /// A button ignores clicks outside its own frame, so the room is part of it and only the layout around it shrinks back.
+    func iconButton(active: Bool = false, outset: CGSize) -> some View {
+        buttonStyle(IslandIconButtonStyle(active: active, outset: outset))
+            .padding(.horizontal, -outset.width).padding(.vertical, -outset.height)
+    }
+}
+
 struct UtilityButtonStyle: ButtonStyle {
     var prominent = false
 
@@ -90,7 +99,7 @@ struct UtilityButtonStyle: ButtonStyle {
                 .padding(.horizontal, 12)
                 .frame(minHeight: 26)
                 .background(.white.opacity(fill), in: Capsule())
-                .contentShape(Capsule())
+                .contentShape(Rectangle())
                 .opacity(enabled ? 1 : 0.47)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: hovering)
                 .onHover { hovering = $0 }
@@ -100,15 +109,17 @@ struct UtilityButtonStyle: ButtonStyle {
 
 struct IslandIconButtonStyle: ButtonStyle {
     var active = false
+    var outset = CGSize.zero
 
     func makeBody(configuration: Configuration) -> some View {
-        Icon(label: configuration.label, pressed: configuration.isPressed, active: active)
+        Icon(label: configuration.label, pressed: configuration.isPressed, active: active, outset: outset)
     }
 
     private struct Icon<Label: View>: View {
         let label: Label
         let pressed: Bool
         let active: Bool
+        let outset: CGSize
         @State private var hovering = false
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -116,6 +127,8 @@ struct IslandIconButtonStyle: ButtonStyle {
             label
                 .background(.white.opacity(pressed ? 0.24 : (active ? 0.17 : (hovering ? 0.12 : 0))),
                             in: RoundedRectangle(cornerRadius: 7))
+                .padding(.horizontal, outset.width).padding(.vertical, outset.height)
+                .contentShape(Rectangle())
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: hovering)
                 .onHover { hovering = $0 }
         }

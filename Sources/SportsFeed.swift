@@ -224,6 +224,25 @@ struct SportsGame: Identifiable, Hashable, Sendable {
 
     var id: String { "\(league.id):\(eventID)" }
     var isLive: Bool { state == "in" }
+    /// Fraction of regulation played. Extra periods rank ahead of regulation.
+    var progress: Double {
+        let completed = Double(max(0, (period ?? 1) - 1))
+        switch league.sport {
+        case .soccer:
+            let minutes = Double(clock.prefix(while: { $0.isNumber })) ?? 0
+            return max(minutes, (secondsLeft ?? 0) / 60, min(completed, 2) * 45) / 90
+        case .baseball:
+            return (completed + (clock.lowercased().contains("bot") ? 0.5 : 0)) / 9
+        case .hockey, .football, .basketball:
+            let duration: Double
+            if league.sport == .hockey { duration = 1200 }
+            else if league.sport == .football { duration = 900 }
+            else { duration = league.id == "wnba" ? 600 : 720 }
+            let elapsed = betweenPeriods ? 1 : max(0, 1 - (secondsLeft ?? duration) / duration)
+            return (completed + elapsed) / (league.sport == .hockey ? 3 : 4)
+        }
+    }
+
     var isReplay: Bool { eventID == "replay" }
     var score: String { "\(home.score.map(String.init) ?? "–")–\(away.score.map(String.init) ?? "–")" }
     var matchup: String { "\(home.team.displayName) vs \(away.team.displayName)" }

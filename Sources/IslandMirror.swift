@@ -141,7 +141,7 @@ struct MirrorPane: View {
                         .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(IslandIconButtonStyle())
+                .iconButton(outset: CGSize(width: 6, height: 6))
                 .accessibilityLabel("Close Mirror")
                 .help("Close Mirror")
             }

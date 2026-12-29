@@ -48,6 +48,14 @@ final class ClipboardHistory: ObservableObject {
         try? FileManager.default.removeItem(at: ShelfTools.clipboardFolder)
     }
 
+    func setShelfAvailable(_ available: Bool) {
+        if available && enabled { watch() }
+        else {
+            timer?.invalidate()
+            timer = nil
+        }
+    }
+
     private func watch() {
         guard timer == nil else { return }
         // Copies from before this moment aren't recorded.
@@ -61,9 +69,12 @@ final class ClipboardHistory: ObservableObject {
         self.timer = timer
     }
 
+    var enteringCredentials: () -> Bool = { false }
+
     private func check() {
         guard pasteboard.changeCount != seen else { return }
         seen = pasteboard.changeCount
+        guard !enteringCredentials() else { return }
         // Copying from the island would otherwise rearrange items under the pointer.
         guard seen != IslandShelf.ownCopy[pasteboard.name] else { return }
         let types = Set((pasteboard.types ?? []).map(\.rawValue))

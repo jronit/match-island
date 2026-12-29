@@ -24,6 +24,9 @@ import SwiftUI
     let part = Int(CommandLine.arguments[2])!; var count = 0
     @MainActor func snap(_ n: String, _ mode: IslandPresentation.Mode) async {
       count += 1; if count % 4 != part { return }
+      if mode == .dashboard {
+        d.presentation.updateDashboardActivity(playing: d.spotify.track?.playing == true, sports: d.sports, calendar: d.calendar, timers: d.timers, jobs: d.jobs)
+      }
       var l = d.panelLayout(for: mode)!; let H = l.frame.height
       d.presentation.updateLayout(l, animated: false); d.presentation.canvasFrame = l.frame
       let W = l.frame.width + 60
@@ -46,7 +49,7 @@ import SwiftUI
       d.sports.liveGames=[g1,g2]; d.sports.latestPlays=[g1.id: playA]; await snap("05-dash-music-games", .dashboard)
       d.calendar.meeting=meet; d.timers.session=timer; d.sports.liveGames=[g1,g2,g3]; await snap("06-dash-full", .dashboard)
       d.calendar.meeting=nil; d.timers.session=nil; d.sports.liveGames=[g1,g2]; d.presentation.catchUpGameID=g1.id; await snap("07-dash-catchup", .dashboard)
-      d.presentation.catchUpGameID=nil; d.sports.liveGames=[]; d.presentation.timerSetupOpen=true; await snap("08-dash-timer-setup", .dashboard)
+      d.presentation.showsAll=true; d.presentation.catchUpGameID=nil; d.sports.liveGames=[]; d.presentation.timerSetupOpen=true; await snap("08-dash-timer-setup", .dashboard)
       d.presentation.timerSetupOpen=false; d.presentation.utility = .shelf; await snap("09-dash-shelf-empty", .dashboard)
       d.shelf.add([URL(fileURLWithPath: "/Users/Shared/Quarterly report final.pdf"), URL(string: "https://www.figma.com/file")!, URL(fileURLWithPath: "/Users/Shared/IMG_2041.png")]); await snap("10-dash-shelf", .dashboard)
       reset(); d.presentation.utility = .mirror; d.mirror.state = .denied; await snap("11-mirror-denied", .dashboard)
@@ -171,6 +174,12 @@ import SwiftUI
       var longer = full; longer = UpcomingMeeting(id: "L", title: "Quarterly planning with the platform and infrastructure teams", start: later(1), location: nil, joinURL: URL(string: tm), end: later(1).addingTimeInterval(3600), guests: Array(full.guests.prefix(1)), notes: String(repeating: "A long agenda that keeps going, with plenty to read before the meeting starts. ", count: 9), links: full.links + [.init(title: "Q1 budget and headcount plan", url: URL(string: "https://a.com")!), .init(title: "Notion", url: URL(string: "https://notion.so")!)]); d.calendar.events.append(longer); d.presentation.openEvent = longer.key; await snap("d4-details-long", .dashboard)
       reset(); var cur = full; cur = UpcomingMeeting(id: "C", title: "Design review", start: nw.addingTimeInterval(-1200), location: nil, joinURL: URL(string: zoom), end: nw.addingTimeInterval(1440)); d.calendar.events = [cur, l2]; d.calendar.current = cur; await snap("d5-in-meeting-bar", .compact); await snap("d6-in-meeting", .dashboard); d.presentation.utility = .agenda; await snap("d7-in-meeting-day", .dashboard); d.presentation.utility = nil
       let endc = UpcomingMeeting(id: "C", title: "Design review", start: nw.addingTimeInterval(-1200), location: nil, joinURL: URL(string: zoom), end: Date().addingTimeInterval(299)); d.calendar.current = endc; d.alerts.current = .ending(endc, next: l2); await snap("d8-ending", .alert); reset(); d.calendar.current = nil
+      // one to five games, and one game on the bar either way
+      let g4 = game("eng.1","4","55′",tot,0,ars,0,[]), g5 = game("nba","5","0:42 - 3rd",min,77,gsw,81)
+      for n in 1...5 { reset(); d.sports.liveGames = Array([g1,g2,g3,g4,g5].prefix(n)); d.sports.latestPlays = [g1.id: playA]; d.presentation.showsAll = false; await snap("ga-games-\(n)", .dashboard) }
+      reset(); d.sports.liveGames = [g1,g2,g3]; d.sports.latestPlays = [g1.id: playA, g2.id: ScoringPlay(player: "Anthony Edwards", description: "Edwards makes 26-foot three point pullup jump shot"), g3.id: ScoringPlay(player: "Jalen Hurts", description: "1 yard run · PHI · 2:00")]; await snap("gb-plays", .dashboard); d.presentation.lifted = .game(g2.id); await snap("gc-scored", .dashboard)
+      d.presentation.lifted = nil; d.sports.liveGames = [g2,g1]; d.presentation.catchUpGameID = g1.id; await snap("gd-catchup", .dashboard)
+      reset(); d.sports.liveGames = [g1]; await snap("ge-bar-split", .compact); d.presentation.splitsSingleGame = false; await snap("gf-bar-together", .compact); d.presentation.splitsSingleGame = true; d.sports.liveGames = [g1,g2]; await snap("gg-bar-two", .compact)
       exit(0)
     }
     app.run()

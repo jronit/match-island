@@ -70,6 +70,9 @@ else:
          "    var meeting: UpcomingMeeting? { get { nearest } set { meetings = newValue.map { [$0] } ?? [] } }\n"
          "    var nearest: UpcomingMeeting? {\n")
 
+if suite == "IslandTests":
+    visible("Spotify")
+
 if suite == "ShelfTests":
     swap("IslandShelf.swift", "to pasteboard: NSPasteboard = .general", 'to pasteboard: NSPasteboard = NSPasteboard(name: .init("mi.shl"))')
     swap("ShelfTools.swift", "FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]",

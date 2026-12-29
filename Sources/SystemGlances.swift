@@ -88,7 +88,10 @@ final class SystemGlances: ObservableObject {
     func setShowsDevices(_ enabled: Bool) {
         showsDevices = enabled
         defaults.set(enabled, forKey: Self.key)
-        if !enabled { waiting = [] }
+        if !enabled {
+            waiting = []
+            if let showing, !showing.isLevel { reset() }
+        }
     }
 
     func show(_ new: SystemLevel) {

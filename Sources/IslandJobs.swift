@@ -148,7 +148,26 @@ final class IslandJobs: ObservableObject {
 
     // MARK: Messages
 
+    private var enabled = true
+
+    func setEnabled(_ on: Bool) {
+        enabled = on
+        if on {
+            listen()
+        } else {
+            listener?.cancel()
+            listener = nil
+            ticker?.invalidate()
+            ticker = nil
+            for id in Array(replies.keys) { endReply(id) }
+            held.removeAll()
+            jobs = []
+            hiddenIDs = []
+        }
+    }
+
     func receive(_ received: JobMessage) {
+        guard enabled else { return }
         let message = received.bounded()
         if let tool = message.tool, !allowedTools.contains(tool) {
             hold(message, from: tool)
@@ -368,6 +387,7 @@ final class IslandJobs: ObservableObject {
 
     /// Keeps the connection so the answer can go back to the hook. When the hook closes, its prompt is Claude Code's again.
     private func holdAnswer(_ client: Int32, for message: JobMessage) {
+        guard enabled else { close(client); return }
         receive(message)
         endReply(message.id)
         let watch = DispatchSource.makeReadSource(fileDescriptor: client, queue: .main)

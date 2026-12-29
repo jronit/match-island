@@ -3,7 +3,7 @@
 # Pictures of every state go to .build/tests/pictures.
 cd "$(dirname "$0")/.." || exit 1
 out="$PWD/.build/tests"; helper="$PWD/dist/Build.noindex/Match Island.app/Contents/MacOS/island"
-suites=("$@"); [ $# = 0 ] && suites=(CoreTests IslandTests HoverTests ShelfTests GameTests AgentTests Renders)
+suites=("$@"); [ $# = 0 ] && suites=(CoreTests SettingsTests IslandTests HoverTests ShelfTests GameTests AgentTests Renders)
 if [ ! -f Tests/Fixtures/epl.json ]; then
     echo "No saved ESPN games in Tests/Fixtures, so GameTests won't run."
     kept=(); for suite in "${suites[@]}"; do [ "$suite" = GameTests ] || kept+=("$suite"); done; suites=("${kept[@]}")

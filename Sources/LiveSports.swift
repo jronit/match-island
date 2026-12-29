@@ -101,7 +101,9 @@ final class LiveSports: ObservableObject {
     private var starredGames: [SportsGame] {
         let chosen = starred.compactMap { id in liveGames.first { $0.id == id } }
         let others = liveGames.filter { !starred.contains($0.id) && !unstarred.contains($0.id) && !passedOver.contains($0.id) }
-        return chosen + others.prefix(max(0, Self.starLimit - chosen.count))
+        let slots = max(0, Self.starLimit - chosen.count)
+        let ranked = others.count > slots ? others.sorted { $0.progress > $1.progress } : others
+        return chosen + ranked.prefix(slots)
     }
 
     /// Live games in the order the compact island should show them.
@@ -190,7 +192,8 @@ final class LiveSports: ObservableObject {
 
     /// Games closed from the island that could still be on.
     var hiddenGames: [SportsGame] {
-        hidden.map(\.game).filter { game in
+        guard enabled else { return [] }
+        return hidden.map(\.game).filter { game in
             let latest = snapshots[game.league.id]?.games.first { $0.id == game.id } ?? game
             return latest.isLive && game.startsAt.timeIntervalSinceNow > -5 * 3_600 && !preferences.includes(game)
         }
@@ -261,7 +264,29 @@ final class LiveSports: ObservableObject {
         upcoming.reopenClosed()
     }
 
+    @Published private(set) var enabled = true
+
+    func setEnabled(_ on: Bool) {
+        enabled = on
+        if on {
+            refreshNow()
+            return
+        }
+        polling?.cancel()
+        discovery?.cancel()
+        replay?.cancel()
+        upcoming.stop()
+        for request in playRequests.values { request.cancel() }
+        playRequests.removeAll()
+        requestedScores.removeAll()
+        recentMoments.removeAll()
+        liveGames = []
+        replayGame = nil
+        isRefreshing = false
+    }
+
     func refreshNow() {
+        guard enabled else { return }
         upcoming.refresh()
         discoverClubCompetitions()
         startPolling()
@@ -303,6 +328,7 @@ final class LiveSports: ObservableObject {
     }
 
     private func startPolling() {
+        guard enabled else { return }
         polling?.cancel()
         let leagues = trackedLeagues
         let ids = Set(leagues.map(\.id))
@@ -330,6 +356,7 @@ final class LiveSports: ObservableObject {
     }
 
     func replayGoal() {
+        guard enabled else { return }
         replay?.cancel()
         recentMoments = recentMoments.filter { !$0.value.moment.game.isReplay }
         let previous = Self.sampleGame(scored: false)
@@ -425,6 +452,7 @@ final class LiveSports: ObservableObject {
     }
 
     private func updateLiveGames(at now: Date) {
+        guard enabled else { return }
         let games = snapshots.values.filter { now.timeIntervalSince($0.fetchedAt) < 120 }
             .flatMap(\.games).filter { $0.isLive && preferences.includes($0) }.sorted(by: precedes)
         let wasLive = Set(liveGames.map(\.id))

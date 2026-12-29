@@ -41,25 +41,29 @@ import SwiftUI
       // alerts
       let q = AlertCenter(); q.add(.job(job("x"))); q.dismiss(); ok(q.current == nil, "dismiss closes the alert"); q.dismiss()
       // real clicks
-      let d = AppDelegate(); d.spotify.track = nil; d.calendar.meeting = nil; d.jobs.jobs = [job("cmd", .command)]; forceHover = true
-      var dismissed = 0; var opened: [String] = []
+      let d = AppDelegate(); d.presentation.showsAll = true; d.spotify.track = nil; d.calendar.meeting = nil; d.jobs.jobs = [job("cmd", .command)]; forceHover = true
+      var sportsClicks = 0; var dismissed = 0; var opened: [String] = []
       @MainActor func window(_ mode: IslandPresentation.Mode) -> (NSWindow, CGRect) {
         let l = d.panelLayout(for: mode)!; d.presentation.updateLayout(l, animated: false); d.presentation.canvasFrame = l.frame
         let w = NSPanel(contentRect: NSRect(x: -4000, y: 0, width: l.frame.width, height: l.frame.height), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        w.contentView = NSHostingView(rootView: IslandView(spotify: d.spotify, sports: d.sports, calendar: d.calendar, timers: d.timers, jobs: d.jobs, shelf: d.shelf, clipboard: d.clipboard, mirror: d.mirror, alerts: d.alerts, quiet: d.quiet, glances: d.glances, devices: d.devices, presentation: d.presentation, openSettings: {}, openSports: {}, openGame: { g, p in opened.append(g.eventID + (p == .lineups ? "L" : "")) }, setDashboardExpanded: { _ in }, setTimerSetup: { _ in }, setTyping: { _ in }, setUtility: { _ in }, peekShelf: {}, showDay: { _ in }, toggleEvent: { _ in }, setCatchUpGame: { _ in }, togglePowerOptions: {}, toggleQuiet: { if d.quiet.isOn { d.quiet.turnOff() } else { d.presentation.quietSetupOpen.toggle() } }, startQuiet: { d.quiet.turnOn($0); d.presentation.quietSetupOpen = false }, toggleHidden: { d.presentation.hiddenOpen.toggle() }, dismissAlert: { dismissed += 1 }, endTimer: { d.timers.dismiss() }, hideIsland: {}, quit: {}).frame(width: l.frame.width, height: l.frame.height)); w.orderFrontRegardless(); return (w, l.frame) }
+        w.contentView = NSHostingView(rootView: IslandView(spotify: d.spotify, sports: d.sports, calendar: d.calendar, timers: d.timers, jobs: d.jobs, shelf: d.shelf, clipboard: d.clipboard, mirror: d.mirror, alerts: d.alerts, quiet: d.quiet, glances: d.glances, devices: d.devices, presentation: d.presentation, openSettings: {}, openSports: { sportsClicks += 1 }, openGame: { g, p in opened.append(g.eventID + (p == .lineups ? "L" : "")) }, setDashboardExpanded: { _ in }, setTimerSetup: { _ in }, setTyping: { _ in }, setUtility: { _ in }, peekShelf: {}, showDay: { _ in }, toggleEvent: { _ in }, setCatchUpGame: { _ in }, togglePowerOptions: {}, toggleQuiet: { if d.quiet.isOn { d.quiet.turnOff() } else { d.presentation.quietSetupOpen.toggle() } }, startQuiet: { d.quiet.turnOn($0); d.presentation.quietSetupOpen = false }, toggleHidden: { d.presentation.hiddenOpen.toggle() }, dismissAlert: { dismissed += 1 }, endTimer: { d.timers.dismiss() }, hideIsland: {}, quit: {}).frame(width: l.frame.width, height: l.frame.height)); w.orderFrontRegardless(); return (w, l.frame) }
       @MainActor func click(_ w: NSWindow, _ p: CGPoint) async { for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { w.sendEvent(NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!); try? await Task.sleep(for: .milliseconds(80)) } }
       var (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1)); let bar = d.presentation.layout.barHeight, bar0 = bar
       await click(w, CGPoint(x: f.width - IslandPresentation.contentInset + 8, y: f.height - bar - IslandPresentation.activityHeight / 2)); try? await Task.sleep(for: .seconds(0.3))
       ok(d.jobs.shown.isEmpty && d.jobs.hiddenJobs.count == 1, "clicking the x beside a command hides it")
       (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1))
-      let folded = f.height; for y in stride(from: 20, through: 40, by: 4) where !d.presentation.hiddenOpen { await click(w, CGPoint(x: f.width / 2, y: CGFloat(y))) }
+      let precedingTools = [d.presentation.enabled(.shelf), d.presentation.enabled(.mirror), d.calendar.enabled].filter { $0 }.count
+      let sportsX = IslandPresentation.contentInset + 8 + CGFloat(precedingTools) * 34
+      await click(w, CGPoint(x: sportsX, y: IslandPresentation.bottomPadding + d.presentation.askSpace + 14))
+      ok(sportsX < f.width / 2 && sportsClicks == 1, "Sports opens from the left-hand tools")
+      let folded = f.height; for y in stride(from: 20, through: 40, by: 4) where !d.presentation.hiddenOpen { await click(w, CGPoint(x: f.width / 2 + 34, y: CGFloat(y) + d.presentation.askSpace)) }
       ok(d.presentation.hiddenOpen && d.jobs.hiddenJobs.count == 1, "clicking Show hidden opens the list"); (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1)); ok(f.height > folded, "the list gets its height")
-      for y in stride(from: 18, through: 34, by: 4) where !d.jobs.hiddenJobs.isEmpty { await click(w, CGPoint(x: f.width - IslandPresentation.contentInset - 18, y: CGFloat(y))) }
+      for y in stride(from: 18, through: 34, by: 4) where !d.jobs.hiddenJobs.isEmpty { await click(w, CGPoint(x: f.width - IslandPresentation.contentInset - 18, y: CGFloat(y) + d.presentation.askSpace)) }
       ok(!d.presentation.hiddenOpen, "restoring the last one closes the list")
       ok(d.jobs.shown.count == 1, "clicking Restore brings it back")
       (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1)); let pin = CGPoint(x: f.width - IslandPresentation.contentInset - 8, y: f.height - bar / 2)
-      await click(w, pin); ok(d.presentation.pinned, "clicking the pin turns it on"); await click(w, pin); ok(!d.presentation.pinned, "clicking again turns it off")
-      let moon = CGPoint(x: pin.x - 34, y: pin.y); await click(w, moon); ok(d.presentation.quietSetupOpen && !d.quiet.isOn && !d.presentation.pinned, "clicking the moon opens the choices"); (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1));
+      await click(w, CGPoint(x: pin.x + 16, y: pin.y + 14)); ok(d.presentation.pinned, "clicking the pin turns it on"); await click(w, pin); ok(!d.presentation.pinned, "clicking again turns it off")
+      let moon = CGPoint(x: pin.x - 34, y: pin.y); await click(w, CGPoint(x: moon.x - 18, y: moon.y + 14)); ok(d.presentation.quietSetupOpen && !d.quiet.isOn && !d.presentation.pinned, "clicking the moon opens the choices"); (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1));
       let choice = f.height - bar - IslandPresentation.quietSetupHeight / 2; await click(w, CGPoint(x: f.width - IslandPresentation.contentInset - 40, y: choice)); ok(d.quiet.until == .distantFuture && !d.presentation.quietSetupOpen, "the last choice stays on, and the row closes"); ok(d.panelLayout(for: .compact)!.trailing.last == .quiet, "the bar shows it on the outside")
       (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1)); await click(w, CGPoint(x: moon.x, y: f.height - bar / 2)); ok(!d.quiet.isOn && !d.presentation.quietSetupOpen && d.panelLayout(for: .compact)!.trailing.last != .quiet, "clicking the moon again turns it off")
       do { d.presentation.quietSetupOpen = false; let a = d.panelLayout(for: .dashboard)!.contentHeight; d.presentation.quietSetupOpen = true; ok(d.panelLayout(for: .dashboard)!.contentHeight == a + 44, "the row gets its height"); d.closeDashboardOptions(); ok(!d.presentation.quietSetupOpen, "closing the island closes it") }
@@ -67,22 +71,103 @@ import SwiftUI
       let x = d.presentation.layout.alertCloseFrame; await click(w, CGPoint(x: x.midX - f.minX, y: x.midY - f.minY)); ok(dismissed == 1, "the alert's x is inside the area that keeps the dashboard closed")
       // cards
       d.alerts.current = nil; forceHover = false; var c1 = job("card"); c1.bundleID = "test.none"; c1.finished = true; d.jobs.jobs = [c1]
+      d.spotify.track = .preview; let withJob = d.panelLayout(for: .dashboard)!.contentHeight; d.jobs.jobs = []; ok(withJob - d.panelLayout(for: .dashboard)!.contentHeight == IslandPresentation.activityHeight + IslandPresentation.sectionSpacing, "a finished job shows in the active view"); d.jobs.jobs = [c1]; d.spotify.track = nil
+      d.presentation.showsAll = true
       let st = Date(timeIntervalSince1970: 1000); let c2 = Job(id: "e", source: .command, title: "e", startedAt: st, updatedAt: st)
       ok([5, 192, 3792].map { c2.status(at: st.addingTimeInterval($0), seconds: true) } == ["5s", "3m 12s", "1h 3m 12s"], "expanded time has seconds"); ok([5, 192, 3792].map { c2.status(at: st.addingTimeInterval($0)) } == ["5s", "3m", "1h 3m"], "the small island's doesn't")
       (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1)); await click(w, CGPoint(x: f.width * 0.8, y: f.height - bar0 - 18)); ok(d.jobs.jobs.isEmpty, "clicking the empty part of a card opens it")
       c1.finished = false; d.jobs.jobs = [c1]; forceHover = true; (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1)); await click(w, CGPoint(x: f.width - IslandPresentation.contentInset + 8, y: f.height - bar0 - 18)); ok(d.jobs.hiddenJobs.count == 1, "its x still only hides it"); d.jobs.hiddenJobs.forEach(d.jobs.showHidden)
+      // Scrub through the real panel with a simulated Spotify track.
+      do {
+        d.spotify.start(preview: true)
+        d.jobs.jobs = []
+        let (music, _) = window(.dashboard)
+        try? await Task.sleep(for: .milliseconds(600))
+        @MainActor func surface(_ view: NSView) -> SpotifyScrubber.Surface? {
+            if let bar = view as? SpotifyScrubber.Surface { return bar }
+            for child in view.subviews { if let bar = surface(child) { return bar } }
+            return nil
+        }
+        if let bar = surface(music.contentView!) {
+            let rect = bar.convert(bar.bounds, to: nil)
+            ok(rect.width > 200 && rect.height == 24, "scrubber covers the timeline")
+            bar.updateTrackingAreas()
+            let hoverRect = bar.trackingAreas.first { $0.options.contains(.mouseEnteredAndExited) && ($0.owner as? NSView) === bar }?.rect
+            ok(hoverRect == bar.bounds,
+               "The scrubber tracks hover on its own visible rectangle")
+            @MainActor func mouse(_ type: NSEvent.EventType, _ fraction: CGFloat, offset: CGFloat = 0) {
+                let point = CGPoint(x: rect.minX + rect.width * fraction, y: rect.midY + offset)
+                music.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: music.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+            }
+            for (index, offset) in [CGFloat(-13), -11, 11, 13].enumerated() {
+                let fraction = CGFloat(index + 1) / 10
+                let point = NSPoint(x: rect.minX + rect.width * fraction, y: rect.midY + offset)
+                let inside = hoverRect?.contains(bar.convert(point, from: nil)) == true
+                let before = d.spotify.track!.position
+                mouse(.leftMouseDown, fraction, offset: offset)
+                mouse(.leftMouseUp, fraction, offset: offset)
+                let expected = inside ? Track.preview.duration * fraction : before
+                ok(inside == (abs(offset) < 12) && abs(d.spotify.track!.position - expected) < 1,
+                   "Seeking matches hover at \(offset), expected \(expected), got \(d.spotify.track!.position), area \(String(describing: hoverRect))")
+            }
+            mouse(.leftMouseDown, 0.25, offset: 11)
+            mouse(.leftMouseUp, 0.25)
+            ok(abs((d.spotify.track?.position ?? 0) - Track.preview.duration * 0.25) < 1, "click seeks through the dashboard")
+            mouse(.leftMouseDown, 0.3, offset: -11)
+            mouse(.leftMouseDragged, 0.6)
+            try? await Task.sleep(for: .milliseconds(300))
+            mouse(.leftMouseUp, 0.8)
+            ok(abs((d.spotify.track?.position ?? 0) - Track.preview.duration * 0.8) < 1, "drag commits the release point after a timeline redraw")
+            mouse(.leftMouseDown, 0.5)
+            mouse(.leftMouseUp, -0.1)
+            ok(d.spotify.track?.position == 0, "dragging outside clamps to the start")
+        } else { ok(false, "scrubber installed in dashboard") }
+        music.orderOut(nil)
+        d.spotify.stop()
+      }
       // slots
       d.alerts.current = nil; forceHover = false; d.jobs.jobs = []; d.sports.starred = []; let t = Track.preview; let x3 = game("3")
-      @MainActor func slots() -> String { let c = d.compactItems; func n(_ i: CompactItem) -> String { if case .game(let id) = i { return "g" + id.suffix(1) }; if i.isTimer { return "timer" }; return "\(i)" }; return c.leading.map(n).joined(separator: " ") + " | " + c.trailing.map(n).joined(separator: " ") }
+      @MainActor func slots() -> String { let c = d.compactItems; func n(_ i: CompactItem) -> String { if case .game(let id) = i { return "g" + id.suffix(1) }; if case .team(let id, let home) = i { return (home ? "home" : "away") + id.suffix(1) }; if i.isTimer { return "timer" }; return "\(i)" }; return c.leading.map(n).joined(separator: " ") + " | " + c.trailing.map(n).joined(separator: " ") }
       @MainActor func expect(_ e: String, _ n: String) { ok(slots() == e, n + " (" + slots() + ")") }
       @MainActor func set(_ music: Bool, _ g: [SportsGame], job js: [Job] = [], timer: Bool = false, meet: Bool = false) { d.spotify.track = music ? t : nil; d.sports.liveGames = g; d.jobs.jobs = js; d.timers.session = timer ? .init(kind: .focus, deadline: Date().addingTimeInterval(600), pausedSeconds: 0) : nil; d.calendar.meeting = meet ? m : nil }
       let run = job("r", .command); var ask = job("q"); ask.requests = [.init(subagent: nil, text: "q", askedAt: .now)]
-      set(false, []); expect(" | ", "nothing"); set(true, []); expect("music | ", "Spotify alone"); set(true, [a]); expect("music | g1", "Spotify and a game: the score moves right")
+      set(false, []); expect(" | ", "nothing"); set(true, []); expect("artwork | transport", "Spotify alone"); set(true, [a]); expect("music | g1", "Spotify and a game: the score moves right")
       set(true, [a, b], job: [run]); expect("music | g1 g2", "with Spotify, scores fill the right")
       d.sports.starred = [a.id, b.id]; expect("music | g1 g2", "two stars keep their order"); d.sports.starred = [b.id]; expect("music | g2 g1", "a chosen game takes the main spot"); d.sports.unstarred = [a.id]; expect("music | g2 job", "one without a star isn't shown"); d.sports.unstarred = []; d.sports.starred = [b.id, a.id]; expect("music | g2 g1", "first star is the main one"); d.sports.starred = []
-      set(false, [a, b, x3]); expect("g2 g1 | ", "two games without Spotify"); set(false, [a]); expect("g1 | ", "one game"); set(false, [a], timer: true); expect("g1 | timer", "a game and a timer")
+      set(false, [a, b]); expect("g1 | g2", "two games without Spotify")
+      set(false, [a, b, x3]); expect("g1 | g2", "ties preserve the original order")
+      var late = x3
+      late.secondsLeft = 89 * 60
+      set(false, [a, b, late]); expect("g3 | g1", "the latest game gets priority")
+      UserDefaults.standard.removeObject(forKey: IslandPresentation.splitKey); ok(IslandPresentation().splitsSingleGame, "a single game splits unless asked otherwise"); d.presentation.splitsSingleGame = true
+      set(false, [a]); expect("home1 | away1", "one game has a team on each side")
+      set(false, [a], job: [run], timer: true); expect("home1 | away1 timer", "with room for one other thing")
+      d.presentation.splitsSingleGame = false; ok(!IslandPresentation().splitsSingleGame, "the choice is kept")
+      expect("g1 | timer job", "together, two other things fit"); set(false, [a]); expect("g1 | ", "one game, together on the left")
+      set(false, [a, b]); expect("g1 | g2", "two games look the same either way"); set(true, [a]); expect("music | g1", "so does one beside Spotify")
+      d.presentation.splitsSingleGame = true
+      let player = Spotify()
+      ok(player.pauseMinutes == Spotify.neverHides && IslandPresentation().pauseMinutes == Spotify.neverHides, "a paused song stays unless asked otherwise")
+      let paused = Track(id: t.id, title: t.title, artist: t.artist, artworkURL: nil, duration: t.duration, position: 1, playing: false, sampledAt: .now)
+      player.update(t)
+      player.update(paused)
+      ok(player.track == paused, "pause grace period")
+      player.pausedAt = Date().addingTimeInterval(-86_400); player.update(paused); ok(player.track == paused && player.pauseTimer == nil, "even a day later")
+      player.pausedAt = Date().addingTimeInterval(-60); player.pauseMinutes = 2; ok(player.track == paused && player.pauseTimer != nil, "a delay counts from the pause")
+      player.pausedAt = Date().addingTimeInterval(-121)
+      player.update(paused)
+      player.update(paused)
+      ok(player.track == nil, "polling does not revive an expired pause")
+      player.update(t)
+      ok(player.track == t, "resuming brings Spotify back")
+      player.update(paused)
+      player.pauseMinutes = 0
+      ok(player.track == nil, "changing the delay affects an ongoing pause")
+      player.pauseMinutes = Spotify.neverHides; ok(player.track == paused, "Never brings a hidden song back")
       set(false, [], timer: true, meet: true); expect(" | meeting timer", "no games: scores left, everything else right"); set(true, [], job: [run], timer: true, meet: true); expect("music | meeting timer", "no game leaves room for two")
-      set(true, [a], job: [run], timer: true); expect("music | g1 timer", "a timer goes before a running command"); set(true, [a], job: [ask], timer: true, meet: true); expect("music | job g1", "Claude's question goes first, ahead of the score while Spotify plays"); set(true, [a, b], job: [ask]); expect("music | job g1", "with two games, a question still gets a place on the bar"); d.presentation.scoresOnRight = true; set(false, [a]); expect(" | g1", "the setting moves a score to the right"); set(false, [a], job: [run]); expect(" | g1 job", "with the setting, a score and a command share the right"); set(true, [a]); expect("music | g1", "Spotify still takes the left with the setting"); d.presentation.scoresOnRight = false; set(false, [a]); expect("g1 | ", "and it goes back to the left")
+      set(true, [a], job: [run], timer: true); expect("music | g1 timer", "a timer goes before a running command"); set(true, [a], job: [ask], timer: true, meet: true); expect("music | job g1", "Claude's question goes first, ahead of the score while Spotify plays"); set(true, [a, b], job: [ask]); expect("music | job g1", "with two games, a question still gets a place on the bar")
       // widest
       d.sports.starred = [a.id, b.id]; set(true, [a, b, x3], job: [run]); var l = d.panelLayout(for: .compact)!; ok(l.leadingWing <= 232 && l.trailingWing <= 260, "at its widest it still fits (\(Int(l.leadingWing)), \(Int(l.trailingWing)))"); d.sports.starred = []
       // stars
@@ -104,17 +189,39 @@ import SwiftUI
       set(true, [a, b]); d.sports.starred = [a.id, b.id]; (w, f) = window(.compact); try? await Task.sleep(for: .seconds(0.8)); l = d.presentation.layout; ok(l.musicControlsFrame.maxX <= f.minX + l.leadingWing && f.minX + l.leadingWing - l.musicControlsFrame.maxX <= 10, "Spotify's controls sit next to the camera")
       set(false, [a, b]); d.sports.starred = []; forceHover = true; (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1))
       let star = CGPoint(x: IslandPresentation.contentInset - 8, y: f.height - bar0 - 21); await click(w, star); ok(d.sports.barGames.map(\.id) == [b.id], "clicking the star takes the game off the bar"); await click(w, star); ok(d.sports.isStarred(a), "clicking again puts it back")
+      for (x, n) in [(IslandPresentation.contentInset + 4, "inside"), (IslandPresentation.contentInset - 18, "outside")] { await click(w, CGPoint(x: x, y: star.y)); ok(!d.sports.isStarred(a) && opened.isEmpty, "a click just \(n) the star counts"); await click(w, CGPoint(x: x, y: star.y)) }
+      ok(d.presentation.layout.sportsHeight == IslandPresentation.gameHeight, "two games share a row")
+      set(false, [a, b, x3])
+      ok(d.panelLayout(for: .dashboard)?.sportsHeight == 2 * IslandPresentation.gameHeight + IslandPresentation.gameSpacing, "three games take two rows")
+      do { // rows, with no empty space at any count
+        let p = d.presentation; let all = (1...5).map { game("\($0)") }
+        for (n, sizes) in [(1, [1]), (2, [2]), (3, [1, 2]), (4, [2, 2]), (5, [1, 2, 2])] {
+          set(false, Array(all.prefix(n))); let rows = p.gameRows(d.sports); ok(rows.map(\.count) == sizes && rows.flatMap { $0 }.map(\.id) == all.prefix(n).map(\.id), "\(n) games in rows of \(sizes)") }
+        set(false, Array(all.prefix(3))); p.leadGameID = all[1].id; ok(p.gameRows(d.sports)[0].map(\.id) == [all[1].id], "the main game gets the whole row")
+        p.lifted = .game(all[2].id); ok(p.gameRows(d.sports)[0].map(\.id) == [all[2].id], "a game that just scored takes it"); p.lifted = nil; p.leadGameID = nil }
+      set(false, [a, b])
+      opened = []; await click(w, CGPoint(x: f.width * 0.75, y: f.height - bar0 - 21)); ok(opened == ["2"], "right column opens its own game")
       // opening a game
-      opened = []; await click(w, CGPoint(x: f.width / 2, y: f.height - bar0 - 21)); ok(opened == ["1"], "clicking a game opens it \(opened)")
+      opened = []; await click(w, CGPoint(x: f.width / 4, y: f.height - bar0 - 21)); ok(opened == ["1"], "clicking a game opens it \(opened)")
       await click(w, star); await click(w, star); ok(opened == ["1"], "its star doesn't open it")
-      await click(w, CGPoint(x: f.width - IslandPresentation.contentInset + 8, y: f.height - bar0 - 21)); ok(opened == ["1"] && d.sports.hiddenGames.map(\.id) == [a.id], "its x only hides it"); d.sports.hiddenGames.forEach(d.sports.showHidden)
+      await click(w, CGPoint(x: f.width / 2 - 12, y: f.height - bar0 - 21)); ok(opened == ["1"] && d.sports.hiddenGames.map(\.id) == [a.id], "its x only hides it"); d.sports.hiddenGames.forEach(d.sports.showHidden)
       d.alerts.current = .goal(ScoreMoment(game: b, play: .init(player: "x", description: "y"))); (w, f) = window(.alert); try? await Task.sleep(for: .seconds(1)); let was = dismissed
       await click(w, CGPoint(x: f.width / 2, y: f.height - bar0 - 50)); ok(opened == ["1", "2"] && dismissed == was, "clicking a goal opens its game \(opened)")
       let gx = d.presentation.layout.alertCloseFrame; await click(w, CGPoint(x: gx.midX - f.minX, y: gx.midY - f.minY)); ok(opened == ["1", "2"] && dismissed == was + 1, "its x only closes it")
       // next game and pregame alerts
       opened = []; d.alerts.current = nil; set(false, []); func pre(_ id: String) -> SportsGame { SportsGame(eventID: id, league: eng, startsAt: Date().addingTimeInterval(599), state: "pre", clock: "", home: a.home, away: a.away, scoringPlays: []) }
+      d.presentation.showsAll = false
+      let empty = d.panelLayout(for: .dashboard)!.contentHeight
+      d.sports.nextGame = pre("n")
+      ok(d.panelLayout(for: .dashboard)!.contentHeight == empty, "Upcoming game takes no room in active view")
+      set(true, [])
+      ok(d.panelLayout(for: .dashboard)!.contentHeight == empty + IslandPresentation.musicHeight, "Music-only dashboard")
+      set(false, [a])
+      ok(d.panelLayout(for: .dashboard)!.contentHeight == empty + IslandPresentation.gameHeight, "Live game alone fills one row")
+      set(false, [])
+      d.presentation.showsAll = true
       d.sports.nextGame = pre("n"); (w, f) = window(.dashboard); try? await Task.sleep(for: .seconds(1)); await click(w, CGPoint(x: f.width / 2, y: f.height - bar0 - 11)); ok(opened == ["n"], "clicking the next game opens it \(opened)")
-      let tall = f.height; set(false, [a]); d.sports.nextGame = pre("n"); let live = d.panelLayout(for: .dashboard)!; d.sports.nextGame = nil; ok(live == d.panelLayout(for: .dashboard)!, "it isn't shown beside a live game"); set(false, []); ok(d.panelLayout(for: .dashboard)!.frame.height < tall, "no empty space without one")
+      let tall = f.height; set(false, [a]); d.sports.nextGame = pre("n"); let live = d.panelLayout(for: .dashboard)!; d.sports.nextGame = nil; ok(live.frame.height > d.panelLayout(for: .dashboard)!.frame.height, "Show more includes the next game beside live scores"); set(false, []); ok(d.panelLayout(for: .dashboard)!.frame.height < tall, "no empty space without one")
       for (k, e) in [(PregameNotice.Kind.starting, "p"), (.lineups, "pL")] { opened = []; d.alerts.current = .pregame(.init(game: pre("p"), kind: k)); (w, f) = window(.alert); try? await Task.sleep(for: .seconds(1)); await click(w, CGPoint(x: f.width / 2, y: f.height - bar0 - 50)); ok(opened == [e], "clicking a \(k) alert opens the right page \(opened)") }
       // keys, with pretend controls so the real volume never moves
       let kd = UserDefaults(suiteName: "matchisland.harness.keys")!; kd.removePersistentDomain(forName: "matchisland.harness.keys")
@@ -150,7 +257,7 @@ import SwiftUI
         ub.right = 45; let many = BatteryItem.gauges(for: [mb, BatteryItem(id: "u", name: "Pods", headphones: ub), BatteryItem(accessory: BluetoothDevice(name: "M", address: "1", type: "Mouse", battery: 12))!]); ok(many.map(\.level) == [45, 60, 12, 18], "four at most, the lowest, Mac last \(many.map(\.level))")
         ok(Set(["airpodspro","airpods.gen3","airpods","airpodsmax","beats.headphones","headphones","laptopcomputer","computermouse.fill","keyboard.fill","airpodpro.left","airpod.gen3.right","airpod.left","airpodspro.chargingcase.wireless.fill","airpods.gen3.chargingcase.wireless.fill","airpods.chargingcase.fill"]).allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil }, "every icon exists")
         let m = DeviceMonitor { _ in }; m.set(bi, for: "u"); m.set(mb, for: "mac"); m.hideVisible(); ok(m.visible.isEmpty && m.hiddenItems.count == 2, "hides the line"); m.set(nil, for: "u"); m.set(bi, for: "u"); ok(m.visible == [bi], "back after reconnecting"); m.showHiddenItems(); ok(m.visible.count == 2, "show hidden brings it back")
-        let ad = AppDelegate(); ad.glances.setShowsDevices(true); let e0 = ad.dashboardSize(available: 900, hasMusic: false).1; ad.devices.set(bi, for: "u"); ad.devices.set(mb, for: "mac"); let e1 = ad.dashboardSize(available: 900, hasMusic: false).1; ok(e1 - e0 == BatteryStrip.height + IslandPresentation.sectionSpacing, "one line however many"); ad.glances.setShowsDevices(false); ok(ad.dashboardSize(available: 900, hasMusic: false).1 == e0, "turned off in Settings"); ad.glances.setShowsDevices(true)
+        let ad = AppDelegate(); ad.presentation.showsAll = true; ad.glances.setShowsDevices(true); let e0 = ad.dashboardSize(available: 900, hasMusic: false).1; ad.devices.set(bi, for: "u"); ad.devices.set(mb, for: "mac"); let e1 = ad.dashboardSize(available: 900, hasMusic: false).1; ok(e1 - e0 == BatteryStrip.height + IslandPresentation.sectionSpacing, "one line however many"); ad.glances.setShowsDevices(false); ok(ad.dashboardSize(available: 900, hasMusic: false).1 == e0, "turned off in Settings"); ad.glances.setShowsDevices(true)
         // volume not from keys
         var lv = SystemLevel(kind: .volume, value: 0.5), seen: [Double] = []; let vw = VolumeWatch { lv }; vw.changed = { seen.append($0.muted ? -1 : $0.value) }
         vw.stayQuiet(for: 0); lv.value = 0.6; vw.check(); vw.check(); ok(seen == [0.6], "outside change shows once"); lv.muted = true; vw.check(); ok(seen == [0.6, -1], "outside mute shows")
@@ -171,17 +278,73 @@ import SwiftUI
         ad.pointerLocation = { CGPoint(x: f().midX, y: f().midY) }; ad.clickedAway(undecided: false); ok(mode() == .alert && ad.alerts.current != nil, "clicking the alert keeps it")
         ad.pointerLocation = { CGPoint(x: f().midX, y: f().minY - 60) }; ad.clickedAway(undecided: true); ok(mode() == .compact && ad.alerts.current == nil && ad.clickMonitors.isEmpty, "clicking anywhere else closes it and stops watching")
         ad.alerts.add(goal("c2")); ad.syncPanel(); ad.setDashboardExpanded(true); ok(mode() == .dashboard && ad.clickMonitors.isEmpty, "opening the island stops watching"); ad.setDashboardExpanded(false); ad.alerts.reset(); p.orderOut(nil) }
+      do { // hovering shows whatever the bar does
+        let ad = AppDelegate(); ad.spotify.track = .preview; ad.createPanel(); let p = ad.panel!; p.alphaValue = 0; p.ignoresMouseEvents = true; ad.pointerTimer?.invalidate(); ad.presentation.isVisible = true
+        @MainActor func height() -> CGFloat { ad.syncPanel(); return ad.presentation.layout.contentHeight }
+        let row = IslandPresentation.activityHeight + IslandPresentation.sectionSpacing
+        ad.setDashboardExpanded(true); let alone = height(); ok(!ad.presentation.showsAll, "only what's active")
+        ad.calendar.meeting = UpcomingMeeting(id: "soon", title: "soon", start: Date().addingTimeInterval(120), location: nil, joinURL: nil); ok(height() > alone, "a meeting about to start is there"); ad.calendar.meetings = []
+        ad.timers.session = .init(kind: .timer, deadline: nil, pausedSeconds: 0); ok(height() == alone + row, "so is a finished timer"); ad.timers.session = nil
+        ad.spotify.track = Track(id: "p", title: "p", artist: "p", artworkURL: nil, duration: 100, position: 1, playing: false, sampledAt: .now); ad.sports.liveGames = [a]; ok(height() == alone + IslandPresentation.gameHeight + IslandPresentation.sectionSpacing && !ad.presentation.showsAll, "and a paused song")
+        ad.sports.liveGames = [a, b, x3]; ad.sports.starred = [b.id]; ad.setDashboardExpanded(false); ad.setDashboardExpanded(true); ok(ad.presentation.gameRows(ad.sports)[0].map(\.id) == [b.id], "a starred game leads when it opens")
+        ad.sports.starred = [a.id]; ad.syncPanel(); ok(ad.presentation.gameRows(ad.sports)[0].map(\.id) == [b.id], "and rows hold still until it closes")
+        ad.sports.starred = []; ad.sports.liveGames = []; ad.setDashboardExpanded(false); p.orderOut(nil) }
       do { // typing a time
         let ad = AppDelegate(); ad.spotify.track = nil; ad.createPanel(); let p = ad.panel!; p.alphaValue = 0; p.ignoresMouseEvents = true; ad.pointerTimer?.invalidate(); var asked = 0; ad.takeKeyboard = { _ in asked += 1 }
-        ad.presentation.isVisible = true; ad.setDashboardExpanded(true); let rv = (p.contentView as! IslandHost).rootView; rv.setTimerSetup(true); ok(!p.canBecomeKey, "never takes the keyboard on its own"); try? await Task.sleep(for: .seconds(0.6))
+        ad.presentation.isVisible = true; ad.setDashboardExpanded(true); let rv = (p.contentView as! IslandHost).rootView
+        try? await Task.sleep(for: .seconds(0.5))
+        ok(ad.presentation.requiresFullDashboard && ad.presentation.showsAll && ad.presentation.askSpace > 0, "Idle notch opens all tools")
+        rv.toggleDashboardDetails()
+        ok(ad.presentation.showsAll && !IslandPresentation().showsAll, "Idle view cannot collapse or overwrite preference")
+        ad.spotify.track = Track.preview
+        ad.syncPanel()
+        try? await Task.sleep(for: .seconds(0.5))
+        ok(!ad.presentation.showsAll && ad.presentation.askSpace == 0, "Activity restores the saved view")
+        tap(NSPoint(x: IslandPresentation.contentInset - 8, y: p.frame.height - 2))
+        try? await Task.sleep(for: .seconds(0.5))
+        ok(ad.presentation.showsAll && ad.presentation.askSpace > 0, "Show more reveals Quick Ask")
+        // near misses
+        tap(NSPoint(x: IslandPresentation.contentInset + 15, y: ad.presentation.askSpace + IslandPresentation.bottomPadding + IslandPresentation.controlsHeight + 4)); try? await Task.sleep(for: .seconds(0.4))
+        ok(ad.presentation.utility == .shelf, "a click just above a tool's icon counts"); ad.setUtility(nil); try? await Task.sleep(for: .seconds(0.4))
+        ad.presentation.ask.question = "hi"; try? await Task.sleep(for: .seconds(0.3))
+        tap(NSPoint(x: p.frame.width - IslandPresentation.contentInset - 5 - 30 - 2 - 4, y: IslandPresentation.bottomPadding + 28)); try? await Task.sleep(for: .seconds(0.3))
+        ok(ad.presentation.ask.question.isEmpty, "so does one beside Quick Ask's x, not only on its lines")
+        rv.setTimerSetup(true); ok(!p.canBecomeKey, "never takes the keyboard on its own"); try? await Task.sleep(for: .seconds(0.6))
         @MainActor func tap(_ q: NSPoint) { for k in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { p.sendEvent(NSEvent.mouseEvent(with: k, location: q, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: p.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!) } }
         @MainActor func type(_ t: String, _ code: UInt16 = 0) { p.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: p.windowNumber, context: nil, characters: t, charactersIgnoringModifiers: t, isARepeat: false, keyCode: code)!) }
-        let row = IslandPresentation.bottomPadding + IslandPresentation.controlsHeight + IslandPresentation.sectionSpacing + IslandPresentation.timerSetupHeight * 0.75
-        @MainActor func begin() async { for x in stride(from: 90.0, through: 170, by: 6) where !ad.presentation.isTyping { tap(NSPoint(x: p.frame.width - x, y: row)); try? await Task.sleep(for: .seconds(0.12)) }; try? await Task.sleep(for: .seconds(0.3)) }
+        let row = ad.presentation.askSpace + IslandPresentation.bottomPadding + IslandPresentation.controlsHeight + IslandPresentation.sectionSpacing + IslandPresentation.timerSetupHeight * 0.75
+        @MainActor func begin() async { for x in stride(from: 120.0, through: 150, by: 4) where !ad.presentation.isTyping { tap(NSPoint(x: p.frame.width - x, y: row)); try? await Task.sleep(for: .seconds(0.12)) }; try? await Task.sleep(for: .seconds(0.3)) }
         await begin(); ok(ad.presentation.isTyping && asked == 1 && p.canBecomeKey, "clicking the number starts typing"); ok(p.firstResponder is NSTextView, "the field is ready for keys")
         for c in "4x7" { type(String(c)) }; try? await Task.sleep(for: .seconds(0.2)); ok((p.firstResponder as? NSTextView)?.string == "47", "only digits stay")
         type("\r", 36); try? await Task.sleep(for: .seconds(0.3)); ok(abs((ad.timers.session?.secondsLeft(at: .now) ?? 0) - 47 * 60) < 3, "Return starts what was typed"); ok(!ad.presentation.isTyping && !p.canBecomeKey, "and gives the keyboard back")
-        ad.timers.dismiss(); rv.setTimerSetup(true); try? await Task.sleep(for: .seconds(0.5)); await begin(); type("9"); type("\u{1b}", 53); try? await Task.sleep(for: .seconds(0.3)); ok(!ad.presentation.isTyping && ad.timers.session == nil, "Escape cancels"); await begin(); rv.setTimerSetup(false); ok(!ad.presentation.isTyping, "closing the setup ends typing"); ad.setDashboardExpanded(false); p.orderOut(nil) }
+        ad.timers.dismiss(); rv.setTimerSetup(true); try? await Task.sleep(for: .seconds(0.5)); await begin(); type("9"); type("\u{1b}", 53); try? await Task.sleep(for: .seconds(0.3)); ok(!ad.presentation.isTyping && ad.timers.session == nil, "Escape cancels"); await begin(); rv.setTimerSetup(false); ok(!ad.presentation.isTyping, "closing the setup ends typing")
+        try? await Task.sleep(for: .seconds(0.5))
+        tap(NSPoint(x: p.frame.width / 2, y: IslandPresentation.bottomPadding + 17))
+        try? await Task.sleep(for: .seconds(0.3))
+        ok(ad.presentation.editingQuestion && p.canBecomeKey, "Quick Ask takes focus on click")
+        type("q"); try? await Task.sleep(for: .seconds(0.2))
+        ok(ad.presentation.ask.question == "q", "Quick Ask accepts keyboard input")
+        let select = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: p.windowNumber, context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!
+        p.sendEvent(select)
+        ok((p.firstResponder as? NSTextView)?.selectedRange().length == 1, "Command-A selects Quick Ask text")
+        type("\u{1b}", 53); try? await Task.sleep(for: .seconds(0.3))
+        ok(!p.canBecomeKey && ad.presentation.ask.question.isEmpty, "Escape clears Quick Ask and releases focus")
+        ad.setDashboardExpanded(false)
+        ad.setDashboardExpanded(true)
+        ok(ad.presentation.showsAll && ad.presentation.askSpace > 0 && IslandPresentation().showsAll, "Show more survives reopening and relaunch")
+        try? await Task.sleep(for: .seconds(0.5))
+        tap(NSPoint(x: IslandPresentation.contentInset - 8, y: p.frame.height - 2))
+        try? await Task.sleep(for: .seconds(0.4))
+        ok(!ad.presentation.showsAll, "Upper-left arrow collapses the full dashboard")
+        ad.spotify.track = nil
+        ad.syncPanel()
+        ok(ad.presentation.requiresFullDashboard && ad.presentation.showsAll, "Stopping final activity reveals all tools")
+        ad.setDashboardExpanded(false)
+        ok(!ad.presentation.showsAll && !IslandPresentation().showsAll, "Show less survives closing and relaunch")
+        ad.presentation.showsAll = true
+        ad.closeDashboardOptions()
+        ok(!ad.presentation.showsAll, "Temporary expansion does not overwrite Show less")
+        p.orderOut(nil) }
       do { let q = DateComponents(calendar: .current, year: 2026, month: 3, day: 7, hour: 23, minute: 30).date!; ok(UpcomingMeeting.googleURL(on: q)?.absoluteString == "https://calendar.google.com/calendar/r/day/2026/3/7", "google day link")
         let mc = MeetingCalendar(defaults: suite); var ic = UpcomingMeeting(id: "i", title: "i", start: q, location: nil, joinURL: nil); ok(!mc.opensInGoogle(nil), "Calendar app by default"); mc.setOpensGoogle(true)
         ok(mc.opensInGoogle(nil) && mc.opensInGoogle(ic) && MeetingCalendar(defaults: suite).opensGoogle, "google choice is kept"); ic.mayBeGoogle = false; ok(!mc.opensInGoogle(ic), "iCloud events stay in Calendar"); mc.setOpensGoogle(false) }
@@ -210,7 +373,7 @@ import SwiftUI
       func soon(_ id: String, _ s: Double, _ l: String? = z) -> UpcomingMeeting { .init(id: id, title: id, start: Date().addingTimeInterval(s), location: nil, joinURL: l.flatMap(URL.init), end: Date().addingTimeInterval(3600)) }
       var r = await fired([soon("a", 1)], 1.6); ok(r == ["a","a"], "a minute before, then at the start \(r)"); r = await fired([soon("a", 1, nil)], 1.6); ok(r == ["a"], "no second nudge without a link"); r = await fired([soon("a", 1), soon("b", 1.01)], 1.6); ok(r == ["a","a"], "two together share an alert \(r)"); r = await fired([soon("a", 1), soon("b", 1.01)], 1.6, join: "a"); ok(r == ["b"], "no nudge for the one you skipped \(r)"); r = await fired([soon("a", -200)], 0.3); ok(r.isEmpty, "opening the app late doesn't alert"); r = await fired([soon("a", 60.5)], 1); ok(r == ["a"], "on time")
       // clicks in the open island
-      d.calendar.preview = true; d.calendar.events = []; d.calendar.meetings = [mk("m1", 50, nil), mk("m2", 50, nil)]; set(false, []); d.calendar.meetings = [mk("m1", 50, nil), mk("m2", 50, nil)]; let h2 = d.panelLayout(for: .dashboard)!.frame.height; d.calendar.meetings = [mk("m1", 50, nil)]; ok(h2 - d.panelLayout(for: .dashboard)!.frame.height == 30, "room for both"); d.calendar.meetings = []
+      d.presentation.showsAll = true; d.calendar.preview = true; d.calendar.events = []; d.calendar.meetings = [mk("m1", 50, nil), mk("m2", 50, nil)]; set(false, []); d.calendar.meetings = [mk("m1", 50, nil), mk("m2", 50, nil)]; let h2 = d.panelLayout(for: .dashboard)!.frame.height; d.calendar.meetings = [mk("m1", 50, nil)]; ok(h2 - d.panelLayout(for: .dashboard)!.frame.height == 30, "room for both"); d.calendar.meetings = []
       // notes
       func n(_ t: String) -> MeetingNotes { MeetingNotes(t) }
       let zoomInvite = "Agenda: pick a layout\nSpec: https://docs.google.com/document/d/1/edit\n\nMaya Chen is inviting you to a scheduled Zoom meeting.\n\nJoin Zoom Meeting\nhttps://us02web.zoom.us/j/123456789?pwd=x\n\nMeeting ID: 123 456 789\nPasscode: 112233\n\n---\n\nOne tap mobile\n+16699006833,,123456789#,,,,*112233# US (San Jose)\n\nDial by your location\n• +1 669 900 6833 US (San Jose)\nMeeting ID: 123 456 789\nFind your local number: https://us02web.zoom.us/u/abc"
